@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#10171b" />
+    <title>Warfel — RTS Medieval</title>
+    <link rel="icon" href="/brasao.svg">
+  </head>
+  <body>
+    <main id="menu"></main>
+    <section id="battle" hidden>
+      <div id="field"></div>
+      <div id="top"></div>
+      <div id="toast" role="status"></div>
+      <pre id="debug" hidden></pre>
+      <footer id="hud">
+        <canvas id="map" width="210" height="132" aria-label="Minimapa"></canvas>
+        <div id="panel"></div>
+      </footer>
+    </section>
+    <dialog id="dialog"></dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

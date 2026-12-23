@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: warfel-server
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run typecheck && npm run build:server
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22.22.3"
+      - key: NODE_ENV
+        value: production
+      - key: FRONTEND_URL
+        sync: false
+
+  - type: web
+    name: warfel-client
+    runtime: static
+    buildCommand: npm ci --include=dev && npm run build:client
+    staticPublishPath: ./dist
+    envVars:
+      - key: NODE_VERSION
+        value: "22.22.3"
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
+      - key: VITE_GAME_SERVER_URL
+        sync: false

@@ -1,0 +1,261 @@
+import Phaser from 'phaser'
+import { factionIds, type Buildable } from '../config/factions'
+import { buildingArt } from './structures'
+import { buildings, rules, world } from '../config/rules'
+import type { Battle } from '../shared/battle'
+import type { ObjectOnMap, Point, Unit } from '../game/types'
+import { Terrain } from './terrain'
+import { shadowKey, shadowOf } from './shadows'
+import { actors, unitFrame } from './actors'
+import { miningContact, miningPhase } from '../game/economy'
+import { Aftermath } from './aftermath'
+import { damaged } from '../game/combat'
+
+// A folha tem uma névoa translúcida no fundo. Remove só na textura
+// do jogo para não projetar um quadrado na grama e na sombra.
+export function prepareCastles(scene: Phaser.Scene) {
+  const source = scene.textures.get('castle-source').getSourceImage() as HTMLImageElement
+  const atlas = scene.textures.createCanvas('castelos',source.width,source.height)!
+  const ctx = atlas.context
+  ctx.drawImage(source,0,0)
+  const pixels = ctx.getImageData(0,0,source.width,source.height)
+  for (let i=3;i<pixels.data.length;i+=4) pixels.data[i] = (pixels.data[i]-154)*3
+  ctx.putImageData(pixels,0,0)
+  const size = source.height
+  factionIds.forEach((_,index) => atlas.add(index,0,index*size,0,size,size))
+  scene.textures.remove('castle-source')
+}
+
+export function mapArt(game: Battle, obj: ObjectOnMap) {
+  if (obj.kind === 'mine') return { key: 'arvoredo', index: 6 }
+  if (obj.kind === 'rock') return { key: 'arvoredo', index: obj.radius > 50 ? 7 : 8 }
+  const { era, faction } = game.players[obj.side]
+  if (obj.kind === 'unit') return { key: actors(faction), index: unitFrame(obj,game.time) }
+  return buildingArt(era,faction,obj.type,damaged(obj))
+}
+
+const buildingScale = 2.65
+const elevation = .123
+// Compensa as margens da arte danificada para manter a base no mesmo lugar.
+const damageLift = { main: .04, house: .02, military: .026, archery: .02 }
+
+export class Renderer {
+  private objects = new Map<number, {
+    sprite: Phaser.GameObjects.Image
+    shadow: Phaser.GameObjects.Image
+    era?: number
+    advancedAt?: number
+  }>()
+  private terrain: Terrain
+  private aftermath: Aftermath
+  private labels: Phaser.GameObjects.Text[] = []
+  private count = 0
+  private ground: Phaser.GameObjects.Graphics
+  private overlay: Phaser.GameObjects.Graphics
+  private preview: Phaser.GameObjects.Image
+
+  constructor(private scene: Phaser.Scene, private match: Battle) {
+    this.terrain = new Terrain(scene)
+    this.aftermath = new Aftermath(scene)
+    const canopy = (x: number, y: number, i: number, size = 110 + 34 * Math.sin(i*37)) => {
+      const tree = scene.add.image(x,y-size*.4,'arvoredo',i%3).setDisplaySize(size,size).setDepth(y+100)
+      shadowOf(scene,tree,true).setPosition(x,y)
+    }
+    for (let i = 0; i <= world.width / 56; i++) {
+      canopy(i*56, 36+Math.sin(i*5)*16, i)
+      canopy(i*56, world.height+18+Math.sin(i)*22, i+17)
+    }
+    for (let i = 0; i <= world.height / 57; i++) {
+      canopy(16+Math.cos(i*7)*22, i*57, i+4)
+      canopy(world.width-16+Math.sin(i*4)*20, i*57, i)
+    }
+    for (const o of match.rocks) {
+      canopy(o.x+o.radius*.45,o.y-o.radius*.22,o.id,1.95*o.radius)
+      canopy(o.x-o.radius*.57,o.y+o.radius*.2,o.id+2,1.41*o.radius)
+    }
+    this.ground = scene.add.graphics().setDepth(2)
+    this.overlay = scene.add.graphics().setDepth(3000)
+    this.preview = scene.add.image(0,0,'vilas',0).setAlpha(.65).setDepth(2999).setVisible(false)
+  }
+
+  private label(p: Point, text: string, color: string, dy: number, size = 14) {
+    let t = this.labels[this.count++]
+    if (!t) {
+      t = this.scene.add.text(0,0,'',{ fontFamily: 'sans-serif', fontStyle: 'bold', stroke: '#171b1d', strokeThickness: 4 })
+        .setOrigin(.5).setDepth(3100)
+      this.labels.push(t)
+    }
+    t.setVisible(true).setPosition(p.x,p.y+dy).setFontSize(size).setColor(color).setText(text)
+  }
+
+  private sparks(x: number, y: number, progress: number, size: number) {
+    if (progress < 0 || progress >= 1) return
+    const spread = size * (.28 + progress)
+    const g = this.overlay.lineStyle(1.5,0xffe08a,1-progress)
+    g.fillStyle(0xfff6ce,1-progress).fillCircle(x,y,2.5*(1-progress))
+    for (let i=0;i<5;i++) {
+      const angle = .3 + i*.64
+      const dx = Math.cos(angle)*spread, dy = -Math.sin(angle)*spread
+      g.lineBetween(x+dx*.55,y+dy*.55,x+dx,y+dy)
+    }
+  }
+
+  private worker(u: Unit) {
+    if (u.cargo) this.overlay.fillStyle(0x713a0f).fillCircle(u.x-11,u.y-17,7)
+      .fillStyle(0xffc635).fillCircle(u.x-11,u.y-17,5).fillStyle(0xffffaf).fillCircle(u.x-12,u.y-19,2)
+    const o = u.order
+    if (o.type === 'gather') {
+      const phase = miningPhase(u)
+      if (phase !== undefined) {
+        const orc = this.match.players[u.side].faction === 'orcs'
+        const reach = orc ? 17 : 13
+        const dx = u.facing === 'left' ? -reach : u.facing === 'right' ? reach : 0
+        const dy = u.facing === 'up' ? -10 : u.facing === 'down' ? 4 : orc ? 0 : -4
+        this.sparks(u.x+dx,u.y+dy,(phase-miningContact)/.34,9)
+      } else {
+        const state = o.phase === 'deposit' ? '+' : u.cargo ? '↩' : '→'
+        this.label(u,state, u.cargo ? '#ffdf6b' : '#fff', -48, 14)
+      }
+    }
+    if (o.type === 'build' && !u.moving) this.label(u, '⚒', '#ffdf6b', -48, 15)
+  }
+
+  draw(selected: Set<number>, hover: Point, placing: Buildable | undefined, debug: boolean, drag?: Point) {
+    this.count = 0
+    this.ground.clear()
+    const g = this.overlay.clear()
+    const game = this.match
+    this.terrain.update(game)
+    const obstacles = game.obstacles
+    const mirrorMatch = game.online && game.players[0].faction === game.players[1].faction
+    const objects = [...obstacles,...game.units]
+    for (const [id, {sprite,shadow}] of this.objects) if (!objects.some(o => o.id === id)) {
+      sprite.destroy()
+      shadow.destroy()
+      this.objects.delete(id)
+    }
+    for (const obj of objects) {
+      const { x, y, radius: r, id } = obj
+      const unit = obj.kind === 'unit'
+      const building = obj.kind === 'building'
+      const sel = selected.has(id)
+      const { key: sheet, index } = mapArt(game,obj)
+      const ruined = building && damaged(obj)
+      const size = r * (unit ? 3.35 : building ? buildingScale : 2.42)
+      let pair = this.objects.get(id)
+      if (!pair || pair.sprite.texture.key !== sheet) {
+        pair?.sprite.destroy()
+        pair?.shadow.destroy()
+        const sprite = this.scene.add.image(0,0,sheet,index)
+        // A fumaça do quartel ultrapassa a divisória entre as linhas do atlas.
+        if (building && sheet === 'vilas' && obj.type === 'military') sprite.setCrop(0,0,512,490)
+        const width = building && sheet === 'danos' && obj.type === 'house' ? size*.95 : size
+        sprite.setDisplaySize(width,width)
+        const era = building ? game.players[obj.side].era : undefined
+        const advancedAt = pair && pair.era !== era ? game.time : undefined
+        pair = { sprite, shadow: shadowOf(this.scene,sprite,unit), era, advancedAt }
+        this.objects.set(id,pair)
+      }
+      const { sprite, shadow } = pair
+      if (unit && Number(sprite.frame.name) !== index) {
+        sprite.setFrame(index)
+        shadow.setTexture(shadowKey(this.scene,sprite,true))
+      }
+      const strike = unit && obj.role === 'melee' && obj.strikeFacing
+      const swing = strike ? 5 * Math.max(0,1 - (obj.stats.interval - obj.cooldown)/.2) : 0
+      const dx = strike === 'left' ? -swing : strike === 'right' ? swing : 0
+      const dy = strike === 'up' ? -swing : strike === 'down' ? swing : 0
+      const lift = building && sheet === 'danos' ? damageLift[obj.type] : 0
+      sprite.setPosition(x + dx,y + dy - size * (unit ? .36 : elevation+lift))
+        .setDepth(y + 100)
+        .setAlpha(building ? .45 + .55 * obj.progress : obj.kind === 'mine' && !obj.gold ? .45 : 1)
+      shadow.setPosition(x + dx,y + dy + (unit ? r*.26 : r*.18)).setAlpha(.41*sprite.alpha)
+      if (building && ruined) {
+        this.aftermath.smolder(sprite,index,game.time+id)
+        if (obj.damagedAt !== undefined) {
+          const p = (game.time-obj.damagedAt)/.55
+          if (p<1) this.aftermath.dust(x,y,r*.72,p,sprite.depth+.3)
+        }
+      }
+      if (pair.advancedAt !== undefined) {
+        const p = (game.time-pair.advancedAt)/.9
+        if (p<1) this.aftermath.advance(sprite,p)
+        else pair.advancedAt = undefined
+      }
+      for (let i=0;i<5;i++) {
+        const w = r*(unit ? 1.7 : 2.3) - r*i*.16
+        this.ground.fillStyle(0x211b10,.1).fillEllipse(x,y+r*.23,w,w*.49)
+      }
+      if (sel) this.ground.lineStyle(2,0xe3ffad).strokeEllipse(x,y+r*.22,r*2.77,r*1.85)
+      if ('hp' in obj && (sel || building || obj.hp < obj.maxHp || mirrorMatch)) {
+        const w = unit ? 28 : r * 1.29, h = unit ? 3 : 4
+        const top = y - size * (unit ? .93 : .68) - 3
+        g.fillStyle(0x131716,.86).fillRoundedRect(x-w/2-1.5,top-1.5,w+3,h+3,2)
+          .fillStyle(obj.side !== game.side ? 0xef5247 : 0x86dd63).fillRect(x-w/2,top,w*obj.hp/obj.maxHp,h)
+        if (building && obj.progress < 1) this.label(obj,Math.floor(obj.progress*100)+'%','#ffe8a1',10)
+      }
+      if (unit) {
+        this.worker(obj)
+        const behind = obstacles.some(o => o.y > y &&
+          ((x-o.x)/(.86*o.radius))**2 + ((y-o.y)/(1.48*o.radius))**2 < 1)
+        if (behind) {
+          g.fillStyle(0x191810,.85).fillCircle(x,y-9,5)
+            .fillStyle(obj.side !== game.side ? 0xef5247 : 0xbeef87).fillCircle(x,y-9,3)
+        }
+      }
+      if (obj.kind === 'mine') this.label(obj, obj.gold ? obj.gold.toLocaleString('pt-BR') : 'Esgotada','#ffda63', -r*1.7)
+      if (debug) {
+        g.lineStyle(1,0xffffff,.8).strokeCircle(x,y,r)
+        if (unit && obj.role !== 'worker') {
+          g.lineStyle(1,0xfabb44).strokeCircle(x,y,r+obj.stats.range)
+          g.lineStyle(1,0x94d5ff,.6).strokeCircle(x,y,rules.detection)
+        }
+      }
+    }
+    for (const e of game.effects) {
+      const p = e.age/e.duration
+      if (e.type === 'death') {
+        this.aftermath.body(e,game.players[e.side].faction,this.ground)
+        continue
+      }
+      if (e.type === 'collapse') {
+        this.aftermath.dust(e.x,e.y,e.radius,p,e.y+100)
+        continue
+      }
+      const orc = e.side !== undefined && game.players[e.side].faction === 'orcs'
+      if (e.type === 'gold') this.label(e,e.text!,'#ffdc49',-30-p*40,17)
+      else if (e.type === 'shot' && e.end) {
+        const y = e.y - (orc ? 18 : 23)
+        const dx = e.end.x-e.x, dy = e.end.y-12-y
+        const start = Math.min(.4,(orc ? 18 : 14) / Math.hypot(dx,dy))
+        const tip = start + (1-start)*Math.min(1,p+.1)
+        const tail = start + (1-start)*p
+        g.lineStyle(2,0xffe698).lineBetween(e.x+dx*tail,y+dy*tail,e.x+dx*tip,y+dy*tip)
+      } else if (e.type === 'hit' && e.end) {
+        const dx = e.end.x-e.x, dy = e.end.y-e.y
+        const reach = Math.min(.65,24/Math.hypot(dx,dy))
+        this.sparks(e.x+dx*reach,e.y+dy*reach-(orc ? 15 : 18),p*2,13)
+      } else g.lineStyle(3,e.type === 'move' ? 0xcdff75 : 0xffdf76,1-p).strokeCircle(e.x,e.y,8+p*28)
+    }
+    this.aftermath.finish()
+    this.preview.setVisible(!!placing)
+    if (placing) {
+      const color = game.validSite(hover,placing) ? 0x71ff88 : 0xff514d
+      const radius = buildings[placing].radius
+      const size = radius*buildingScale
+      const { era, faction } = game.players[game.side]
+      const art = buildingArt(era,faction,placing)
+      this.preview.setCrop().setTexture(art.key,art.index).setDisplaySize(size,size)
+      if (art.key === 'vilas' && placing === 'military') this.preview.setCrop(0,0,512,490)
+      this.preview.setPosition(hover.x,hover.y-this.preview.displayHeight*elevation)
+      g.fillStyle(color,.25).fillCircle(hover.x,hover.y,radius)
+        .lineStyle(3,color).strokeCircle(hover.x,hover.y,radius)
+    }
+    if (drag) {
+      const w = hover.x - drag.x, h = hover.y - drag.y
+      g.fillStyle(0xb2fb88,.15).fillRect(drag.x,drag.y,w,h)
+        .lineStyle(1.5,0xdcffb0).strokeRect(drag.x,drag.y,w,h)
+    }
+    for (const t of this.labels.slice(this.count)) t.setVisible(false)
+  }
+}
