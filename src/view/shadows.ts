@@ -5,12 +5,15 @@ export function shadowKey(scene: Phaser.Scene, image: Phaser.GameObjects.Image, 
   const f = image.frame
   const key = 'shade-' + image.texture.key + '-' + f.name + (tall ? '-tall' : '')
   if (!scene.textures.exists(key)) {
-    const scale = image.texture.key.startsWith('actors-') ? .25 : 1
+    const unit = image.texture.key.startsWith('actors-')
+    const scale = unit ? .25 : 1
     const ctx = scene.textures.createCanvas(key, 512*scale, 256*scale)!.context
     ctx.save()
     ctx.scale(scale,scale)
     ctx.translate(320,128)
-    ctx.transform(1,0,tall ? .74 : .52,.37,0,0)
+    // Cada unidade projeta uma sombra curta à esquerda.
+    if (unit) ctx.transform(1,0,.43,.25,0,0)
+    else ctx.transform(1,0,tall ? .74 : .52,.37,0,0)
     ctx.drawImage(f.source.image as HTMLImageElement,f.cutX,f.cutY,f.cutWidth,f.cutHeight,
       -128,tall ? -233 : -186,256,256)
     ctx.restore()

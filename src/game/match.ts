@@ -165,7 +165,7 @@ export class Match extends Battle {
     for (const obj of dead) {
       const { x, y, radius, side } = obj
       if (obj.kind === 'unit') {
-        this.effects.push({ type: 'death', x, y, radius, side, facing: obj.facing, role: obj.role,
+        this.effects.push({ type: 'death', x, y, radius, side, era: this.players[side].era, facing: obj.facing, role: obj.role,
           age: 0, duration: fall.landing + fall.rest + fall.fade })
         this.onUnitEvent?.('death', obj)
       } else {

@@ -1,5 +1,6 @@
 import Phaser from 'phaser'
 import { factionIds, type Buildable } from '../config/factions'
+import { unitArt, visualRadius } from './unitArt'
 import { buildingArt } from './structures'
 import { buildings, rules, world } from '../config/rules'
 import type { Battle } from '../shared/battle'
@@ -7,6 +8,8 @@ import type { ObjectOnMap, Point, Unit } from '../game/types'
 import { Terrain } from './terrain'
 import { shadowKey, shadowOf } from './shadows'
 import { actors, unitFrame } from './actors'
+import { directionalLook, pickOffset, type DirectionalLook } from './directionalSprites'
+import { distance } from '../game/movement'
 import { miningContact, miningPhase } from '../game/economy'
 import { Aftermath } from './aftermath'
 import { damaged } from '../game/combat'
@@ -26,11 +29,16 @@ export function prepareCastles(scene: Phaser.Scene) {
   scene.textures.remove('castle-source')
 }
 
-export function mapArt(game: Battle, obj: ObjectOnMap) {
+type Motion = DirectionalLook & { walked: number; untilReach?: number }
+
+export function mapArt(game: Battle, obj: ObjectOnMap, look?: Motion) {
   if (obj.kind === 'mine') return { key: 'arvoredo', index: 6 }
   if (obj.kind === 'rock') return { key: 'arvoredo', index: obj.radius > 50 ? 7 : 8 }
   const { era, faction } = game.players[obj.side]
-  if (obj.kind === 'unit') return { key: actors(faction), index: unitFrame(obj,game.time) }
+  if (obj.kind === 'unit') {
+    const view = look?.view ?? directionalLook(obj).view
+    return { key: actors(unitArt(faction,era)), index: unitFrame(obj,game.time,view,look?.untilReach,look?.walked) }
+  }
   return buildingArt(era,faction,obj.type,damaged(obj))
 }
 
@@ -43,6 +51,7 @@ export class Renderer {
   private objects = new Map<number, {
     sprite: Phaser.GameObjects.Image
     shadow: Phaser.GameObjects.Image
+    look?: Motion
     era?: number
     advancedAt?: number
   }>()
@@ -53,6 +62,7 @@ export class Renderer {
   private ground: Phaser.GameObjects.Graphics
   private overlay: Phaser.GameObjects.Graphics
   private preview: Phaser.GameObjects.Image
+  private readonly secretTree?: Phaser.GameObjects.Image
 
   constructor(private scene: Phaser.Scene, private match: Battle) {
     this.terrain = new Terrain(scene)
@@ -60,6 +70,7 @@ export class Renderer {
     const canopy = (x: number, y: number, i: number, size = 110 + 34 * Math.sin(i*37)) => {
       const tree = scene.add.image(x,y-size*.4,'arvoredo',i%3).setDisplaySize(size,size).setDepth(y+100)
       shadowOf(scene,tree,true).setPosition(x,y)
+      return tree
     }
     for (let i = 0; i <= world.width / 56; i++) {
       canopy(i*56, 36+Math.sin(i*5)*16, i)
@@ -73,9 +84,24 @@ export class Renderer {
       canopy(o.x+o.radius*.45,o.y-o.radius*.22,o.id,1.95*o.radius)
       canopy(o.x-o.radius*.57,o.y+o.radius*.2,o.id+2,1.41*o.radius)
     }
+    if (!match.online) {
+      // Mantém a árvore atrás das unidades que cruzam a trilha.
+      const { x, y } = world.centerGold
+      this.secretTree = canopy(x-world.mineRadius-65,y-20,2,120).setDepth(1.5)
+    }
     this.ground = scene.add.graphics().setDepth(2)
     this.overlay = scene.add.graphics().setDepth(3000)
     this.preview = scene.add.image(0,0,'vilas',0).setAlpha(.65).setDepth(2999).setVisible(false)
+  }
+
+  isSecretTree(p: Point) {
+    const tree = this.secretTree
+    if (!tree) return false
+    const bounds = tree.getBounds()
+    if (!bounds.contains(p.x,p.y)) return false
+    const x = Math.floor((p.x-bounds.x)/tree.scaleX)
+    const y = Math.floor((p.y-bounds.y)/tree.scaleY)
+    return this.scene.textures.getPixelAlpha(x,y,tree.texture.key,tree.frame.name) > 64
   }
 
   private label(p: Point, text: string, color: string, dy: number, size = 14) {
@@ -100,24 +126,46 @@ export class Renderer {
     }
   }
 
-  private worker(u: Unit) {
+  private worker(u: Unit, look: Motion) {
     if (u.cargo) this.overlay.fillStyle(0x713a0f).fillCircle(u.x-11,u.y-17,7)
       .fillStyle(0xffc635).fillCircle(u.x-11,u.y-17,5).fillStyle(0xffffaf).fillCircle(u.x-12,u.y-19,2)
     const o = u.order
     if (o.type === 'gather') {
       const phase = miningPhase(u)
       if (phase !== undefined) {
-        const orc = this.match.players[u.side].faction === 'orcs'
-        const reach = orc ? 17 : 13
-        const dx = u.facing === 'left' ? -reach : u.facing === 'right' ? reach : 0
-        const dy = u.facing === 'up' ? -10 : u.facing === 'down' ? 4 : orc ? 0 : -4
-        this.sparks(u.x+dx,u.y+dy,(phase-miningContact)/.34,9)
+        const tip = pickOffset(look.view)
+        this.sparks(u.x+tip.x,u.y+tip.y,(phase-miningContact)/.34,9)
       } else {
         const state = o.phase === 'deposit' ? '+' : u.cargo ? '↩' : '→'
         this.label(u,state, u.cargo ? '#ffdf6b' : '#fff', -48, 14)
       }
     }
     if (o.type === 'build' && !u.moving) this.label(u, '⚒', '#ffdf6b', -48, 15)
+  }
+
+  private lookAt(u: Unit, previous?: Motion): Motion {
+    const order = u.order
+    const enemy = 'target' in order ? this.match.target(order.target) : undefined
+    let target: Point | undefined = enemy
+    let untilReach: number | undefined
+    if (enemy) {
+      const gap = distance(u,enemy)-u.radius-enemy.radius-u.stats.range
+      untilReach = Math.max(0,gap/u.stats.speed)
+    }
+    if (!u.moving) {
+      if (order.type === 'build') target = this.match.target(order.site)
+      if (order.type === 'gather') {
+        target = order.phase === 'deposit' ? this.match.home(u.side) :
+          order.phase === 'mining' ? this.match.mines.find(m=>m.id === order.mine) : undefined
+      }
+    } else if (untilReach !== undefined && untilReach > .4) target = undefined
+    // Suaviza o contador de passos entre os ticks sem mover a entidade.
+    const delta = Math.min(.1,this.scene.game.loop.delta/1000)
+    const walked = previous && u.moving
+      ? Math.min(u.walkDistance,Math.max(u.walkDistance-10,previous.walked+delta*u.stats.speed))
+      : u.walkDistance
+    const look = directionalLook(u,previous,target)
+    return {...look,walked,untilReach}
   }
 
   draw(selected: Set<number>, hover: Point, placing: Buildable | undefined, debug: boolean, drag?: Point) {
@@ -139,10 +187,12 @@ export class Renderer {
       const unit = obj.kind === 'unit'
       const building = obj.kind === 'building'
       const sel = selected.has(id)
-      const { key: sheet, index } = mapArt(game,obj)
-      const ruined = building && damaged(obj)
-      const size = r * (unit ? 3.35 : building ? buildingScale : 2.42)
       let pair = this.objects.get(id)
+      const look = unit ? this.lookAt(obj,pair?.look) : undefined
+      const { key: sheet, index } = mapArt(game,obj,look)
+      const ruined = building && damaged(obj)
+      const artRadius = unit ? visualRadius(game.players[obj.side].faction,r) : r
+      const size = artRadius * (unit ? 3.35 : building ? buildingScale : 2.42)
       if (!pair || pair.sprite.texture.key !== sheet) {
         pair?.sprite.destroy()
         pair?.shadow.destroy()
@@ -156,6 +206,7 @@ export class Renderer {
         pair = { sprite, shadow: shadowOf(this.scene,sprite,unit), era, advancedAt }
         this.objects.set(id,pair)
       }
+      pair.look = look
       const { sprite, shadow } = pair
       if (unit && Number(sprite.frame.name) !== index) {
         sprite.setFrame(index)
@@ -169,7 +220,8 @@ export class Renderer {
       sprite.setPosition(x + dx,y + dy - size * (unit ? .36 : elevation+lift))
         .setDepth(y + 100)
         .setAlpha(building ? .45 + .55 * obj.progress : obj.kind === 'mine' && !obj.gold ? .45 : 1)
-      shadow.setPosition(x + dx,y + dy + (unit ? r*.26 : r*.18)).setAlpha(.41*sprite.alpha)
+      const shadowAlpha = unit ? .74 : .41
+      shadow.setPosition(x + dx,y + dy + artRadius*(unit ? .26 : .18)).setAlpha(shadowAlpha*sprite.alpha)
       if (building && ruined) {
         this.aftermath.smolder(sprite,index,game.time+id)
         if (obj.damagedAt !== undefined) {
@@ -183,8 +235,8 @@ export class Renderer {
         else pair.advancedAt = undefined
       }
       for (let i=0;i<5;i++) {
-        const w = r*(unit ? 1.7 : 2.3) - r*i*.16
-        this.ground.fillStyle(0x211b10,.1).fillEllipse(x,y+r*.23,w,w*.49)
+        const w = artRadius*((unit ? 1.7 : 2.3) - i*.16)
+        this.ground.fillStyle(0x211b10,.1).fillEllipse(x,y+artRadius*.23,w,w*.49)
       }
       if (sel) this.ground.lineStyle(2,0xe3ffad).strokeEllipse(x,y+r*.22,r*2.77,r*1.85)
       if ('hp' in obj && (sel || building || obj.hp < obj.maxHp || mirrorMatch)) {
@@ -194,8 +246,8 @@ export class Renderer {
           .fillStyle(obj.side !== game.side ? 0xef5247 : 0x86dd63).fillRect(x-w/2,top,w*obj.hp/obj.maxHp,h)
         if (building && obj.progress < 1) this.label(obj,Math.floor(obj.progress*100)+'%','#ffe8a1',10)
       }
-      if (unit) {
-        this.worker(obj)
+      if (unit && look) {
+        this.worker(obj,look)
         const behind = obstacles.some(o => o.y > y &&
           ((x-o.x)/(.86*o.radius))**2 + ((y-o.y)/(1.48*o.radius))**2 < 1)
         if (behind) {
@@ -215,7 +267,7 @@ export class Renderer {
     for (const e of game.effects) {
       const p = e.age/e.duration
       if (e.type === 'death') {
-        this.aftermath.body(e,game.players[e.side].faction,this.ground)
+        this.aftermath.body(e,game.players[e.side],this.ground)
         continue
       }
       if (e.type === 'collapse') {
@@ -225,9 +277,9 @@ export class Renderer {
       const orc = e.side !== undefined && game.players[e.side].faction === 'orcs'
       if (e.type === 'gold') this.label(e,e.text!,'#ffdc49',-30-p*40,17)
       else if (e.type === 'shot' && e.end) {
-        const y = e.y - (orc ? 18 : 23)
+        const y = e.y - (orc ? 20 : 23)
         const dx = e.end.x-e.x, dy = e.end.y-12-y
-        const start = Math.min(.4,(orc ? 18 : 14) / Math.hypot(dx,dy))
+        const start = Math.min(.4,14 / Math.hypot(dx,dy))
         const tip = start + (1-start)*Math.min(1,p+.1)
         const tail = start + (1-start)*p
         g.lineStyle(2,0xffe698).lineBetween(e.x+dx*tail,y+dy*tail,e.x+dx*tip,y+dy*tip)

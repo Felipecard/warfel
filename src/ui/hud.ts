@@ -166,7 +166,7 @@ export class Hud {
     const era = eras[player.era]
     const next = nextEra(player.era)
     const remaining = (player.advancingUntil ?? game.time) - game.time
-    const key = [this.mode,...this.selected,b?.queue.length,b?.progress === 1,b && mapArt(game,b).key,
+    const key = [this.mode,...this.selected,b?.queue.length,b?.progress === 1,obj && mapArt(game,obj).key,
       player.era,player.advancingUntil].join('-')
     if (key !== this.key) {
       el('panel').innerHTML = this.renderPanel(selection)

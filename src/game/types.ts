@@ -57,6 +57,7 @@ export interface Effect extends Point {
 }
 export interface Fall extends Pick<Unit,'x'|'y'|'radius'|'role'|'side'|'facing'> {
   type: 'death'
+  era: Era
   age: number
   duration: number
 }

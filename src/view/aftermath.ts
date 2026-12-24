@@ -1,13 +1,17 @@
 import type * as Phaser from 'phaser'
-import { factionIds, type Faction } from '../config/factions'
+import { unitArt, visualRadius, type UnitArt } from './unitArt'
 import { fall } from '../config/rules'
-import type { Fall } from '../game/types'
+import type { Fall, Player } from '../game/types'
 
 // Os pés permanecem na mesma linha apesar dos tamanhos diferentes das poses.
 const cuts = {
-  humans: { x: [0,320,660,1030,1448], y: [0,380,720,1086], feet: [356,700,1051] },
-  orcs:   { x: [0,315,666,1019,1448], y: [0,390,730,1086], feet: [365,709,1060] },
-  elves:  { x: [0,310,643,1010,1448], y: [0,385,720,1086], feet: [363,702,1055] }
+  humans1: { x: [0,362,714,1100,1536], y: [0,350,685,1024], feet: [320,661,994] },
+  humans2: { x: [0,374,737,1134,1536], y: [0,350,695,1024], feet: [325,660,995] },
+  humans: { x: [0,340,675,1067,1536], y: [0,356,677,1024], feet: [324,648,973] },
+  orcs1:  { x: [0,350,692,1064,1536], y: [0,344,680,1024], feet: [318,650,982] },
+  orcs2:  { x: [0,330,652,1035,1536], y: [0,350,678,1024], feet: [324,649,970] },
+  orcs:   { x: [0,356,728,1102,1536], y: [0,350,695,1024], feet: [314,654,988] },
+  elves:  { x: [0,349,691,1077,1536], y: [0,337,678,1024], feet: [313,645,992] }
 }
 const roles = { worker: 0, melee: 1, ranged: 2 }
 export function fallPose(e: Fall) {
@@ -16,13 +20,16 @@ export function fallPose(e: Fall) {
   return { stage, alpha, frame: roles[e.role]*4 + stage }
 }
 
-export function prepareAftermath(scene: Phaser.Scene) {
-  for (const faction of factionIds) {
+export function prepareAftermath(scene: Phaser.Scene, art: ReadonlySet<UnitArt>) {
+  for (const faction of art) {
     const sheet = scene.textures.get('queda-' + faction)
     const { x, y, feet } = cuts[faction]
-    for (let row=0;row<3;row++) for (let col=0;col<4;col++) {
+    // O Phaser usa o primeiro quadro registrado ao receber o índice zero.
+    // Registre o camponês primeiro que está na última linha.
+    for (let role=0;role<3;role++) for (let col=0;col<4;col++) {
+      const row = 2-role
       const height = y[row+1]-y[row]
-      const frame = sheet.add(row*4+col,0,x[col],y[row],x[col+1]-x[col],height)!
+      const frame = sheet.add(role*4+col,0,x[col],y[row],x[col+1]-x[col],height)!
       frame.customPivot = true
       frame.pivotX = .5
       frame.pivotY = (feet[row]-y[row])/height
@@ -43,16 +50,16 @@ export function prepareAftermath(scene: Phaser.Scene) {
 // Focos de incêndio em relação ao centro de cada telhado, na ordem do atlas.
 const hotspots = {
   'era-1-danos': [
-    [-.15,-.05],[-.23,.02],[-.18,.02],
-    [-.16,-.03],[-.19,.01],[-.21,.04],
-    [-.02,-.16],[-.05,-.17],[-.21,-.16],
-    [-.04,-.14],[.09,-.2],[.1,-.19]
+    [-.21,-.07],[-.25,-.02],[-.18,-.14],
+    [-.21,-.04],[-.21,-.02],[-.20,-.02],
+    [-.11,-.08],[-.07,-.11],[-.08,-.14],
+    [-.09,-.16],[-.06,-.15],[-.08,-.16]
   ],
   'era-2-danos': [
-    [-.11,-.03],[-.09,-.03],[-.02,.07],
-    [.14,-.18],[-.09,-.03],[.2,-.13],
-    [.17,-.2],[-.03,-.09],[-.04,-.06],
-    [-.04,-.05],[.13,-.2],[-.06,-.18]
+    [-.04,-.10],[.04,-.03],[-.05,-.07],
+    [-.06,-.10],[-.06,-.14],[-.07,-.12],
+    [-.10,-.11],[-.11,-.11],[-.09,-.11],
+    [-.12,-.16],[-.15,-.21],[-.13,-.15]
   ],
   danos: [
     [-.15,-.14],[.045,-.25],[.02,-.20],
@@ -121,16 +128,17 @@ export class Aftermath {
     }
   }
 
-  body(e: Fall, faction: Faction, ground: Phaser.GameObjects.Graphics) {
+  body(e: Fall, player: Player, ground: Phaser.GameObjects.Graphics) {
     const { stage, alpha, frame } = fallPose(e)
     const left = e.facing === 'left' || e.facing === 'up'
-    const r = e.radius
+    const faction = unitArt(player.faction,e.era ?? player.era)
+    const r = visualRadius(player.faction,e.radius)
     const x = e.x + (left ? -1 : 1)*r*.55*Math.min(1,e.age/fall.landing)
     const y = e.y + r*.25
     const width = r*(1.38+stage*.54)
     ground.fillStyle(0x211b10,.26*alpha).fillEllipse(x,y,width,.82*r)
     this.image('queda-'+faction,x,y,stage===3 ? 3 : e.y+100,alpha,frame)
-      .setScale(r*3.35/(faction==='orcs' ? 470 : 400)).setFlipX(left)
+      .setScale(r*3.35/({orcs1:425, orcs2:415, orcs:410, humans1:395, humans2:390, humans:385, elves:390}[faction])).setFlipX(left)
     const p = (e.age-fall.landing)/.34
     if (p>=0 && p<1) this.dust(x,y,r*.8,p,4)
   }

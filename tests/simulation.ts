@@ -1,5 +1,7 @@
-import { unitFrame } from '../src/view/actors'
+import { portrait, unitFrame } from '../src/view/actors'
+import { directionalLook } from '../src/view/directionalSprites'
 import { buildingArt } from '../src/view/structures'
+import { matchArt, unitArt, visualRadius } from '../src/view/unitArt'
 import { fallPose } from '../src/view/aftermath'
 import { damaged } from '../src/game/combat'
 import { miningContact, miningPhase } from '../src/game/economy'
@@ -257,7 +259,7 @@ for (const faction of factionIds) {
         check(unitFrame(u,match.time) === unitFrame(u),'Respiração suspensa durante a caminhada')
         frames.add(unitFrame(u))
       }
-      check(frames.size === 12, 'Ciclo completo da passada')
+      check(frames.size>1 && frames.size<=24, 'Caminhada acompanha o deslocamento entre ticks')
       advance(match,1)
       check(!u.moving && !u.walkDistance && u.facing === direction, 'Parada e orientação')
       check(!frames.has(unitFrame(u)), 'Pose parada')
@@ -271,7 +273,67 @@ for (const faction of factionIds) {
     check(poses.size === 4, 'Quatro orientações independentes')
   }
 }
-console.log('Nove unidades, quatro direções, caminhada e respiração OK')
+console.log('Caminhada, parada e respiração nas quatro direções básicas OK')
+
+for (const faction of factionIds) {
+  const game = new Match(faction,'orcs',false)
+  const frames = new Set<number>()
+  for (const role of ['worker','melee','ranged'] as const) {
+    const u = game.addUnit(0,role,{x:900,y:300})
+    for (let view=0;view<8;view++) {
+      const dx = Math.sin(view*Math.PI/4), dy = Math.cos(view*Math.PI/4)
+      const moving = {...u,moving:true}
+      const look = directionalLook(moving,{x:u.x-dx,y:u.y-dy,view:0})
+      check(look.view===view && directionalLook(u,look).view===view,'Unidade mantém a direção ao parar')
+      check(directionalLook(u,undefined,{x:u.x+dx,y:u.y+dy}).view===view,'Unidade se orienta para o alvo')
+      const rest = unitFrame(u,undefined,view)
+      if (!view) check(rest===portrait(role),'Retrato de frente')
+      const walk = new Set(Array.from({length:48},(_,walkDistance)=>
+        unitFrame({...moving,walkDistance},0,view)))
+      check(walk.size===24 && !walk.has(rest),'Passada completa')
+      const breathing = new Set(Array.from({length:150},(_,i)=>unitFrame(u,i*rules.step,view)))
+      check(breathing.size===13 && breathing.has(rest),'Respiração nas oito direções')
+      if (role!=='worker') {
+        const strike = {...u,strikeFacing:'left' as const,cooldown:u.stats.interval}
+        check(unitFrame(strike,0,view)===rest+28,'Impacto na direção do ataque')
+      } else {
+        const mining = {type:'gather',mine:game.mines[0].id,phase:'mining'} as const
+        const miningFrames = [0,.24,.43,miningContact+.001,.86].map(phase=>{
+          const order = {...mining,time:phase*economy.gatherTime/3}
+          return unitFrame({...u,order},0,view)-rest
+        })
+        check(miningFrames.join(',')==='25,26,27,28,29','Cinco poses de mineração em cada direção do operário')
+      }
+      for (const frame of [...walk,...breathing]) frames.add(frame)
+    }
+  }
+  check(frames.size===3*8*37,'As orientações e funções usam quadros independentes')
+}
+
+for (const faction of factionIds) for (const role of ['melee','ranged'] as const) {
+  const game = new Match(faction,'elves',false)
+  const view = 2
+  const enemy = game.addUnit(1,'worker',{x:1100,y:310})
+  const u = game.addUnit(0,role,{x:780,y:310})
+  const rest = unitFrame(u,undefined,view)
+  game.order(u,{type:'attack',target:enemy.id})
+  const poses: number[] = []
+  let hits = 0
+  for (let i=0;i<7/rules.step && poses.length<10;i++) {
+    const hp = enemy.hp
+    game.step()
+    const gap = distance(u,enemy)-u.radius-enemy.radius-u.stats.range
+    const frame = unitFrame(u,game.time,view,Math.max(0,gap/u.stats.speed))-rest
+    if (frame>=25 && frame<=29 && frame!==poses.at(-1)) poses.push(frame)
+    if (hp>enemy.hp) {
+      check(frame===28,'O contato da arma ou a soltura da flecha coincide com o dano')
+      hits++
+    }
+  }
+  check(hits===2 && poses.join(',')==='25,26,27,28,29,25,26,27,28,29',
+    'Preparação, impacto e finalização em dois ataques consecutivos')
+}
+console.log('Humanos, elfos e orcs em oito direções, caminhada, repouso e ações OK')
 
 for (const faction of factionIds) {
   const actions = new Set<number>()
@@ -289,6 +351,9 @@ for (const faction of factionIds) {
       const phase = miningPhase(u)
       check(phase !== undefined && phase >= miningContact &&
         phase < miningContact + rules.step * 3 / economy.gatherTime,'Som sincronizado com a faísca')
+      const view = directionalLook(u,undefined,mine).view
+      check(unitFrame(u,match.time,view)===unitFrame({...u,order:{type:'idle'}},undefined,view)+28,
+        'A picareta toca o chão no instante do som')
       impacts++
     }
     match.command([worker],mine,mine)
@@ -296,7 +361,7 @@ for (const faction of factionIds) {
     for (let i=0;i<70 && !worker.cargo;i++) {
       match.step()
       check(unitFrame(worker,match.time) === unitFrame(worker),'Respiração suspensa durante a coleta')
-      const mining = unitFrame(worker) !== rest
+      const mining = unitFrame(worker) === rest+28
       if (mining && !active) {
         check(worker.facing === direction && !worker.moving,'Mineração de frente para a mina')
         actions.add(unitFrame(worker))
@@ -343,6 +408,11 @@ for (const faction of factionIds) {
   console.log(faction,'mineração, ataques e mudanças de ordem OK')
 }
 
+check([...matchArt(['humans','humans'])].join() === 'humans1,humans2,humans',
+  'As três eras humanas compartilham as folhas nos duelos entre humanos')
+check([...matchArt(['orcs','elves'])].join() === 'orcs1,orcs2,orcs,elves','Orcs em três eras e elfos com a arte original')
+check(matchArt(['orcs','orcs']).size===3 && matchArt(['humans','orcs']).size===6,
+  'Cada conjunto de sprites é carregado uma vez por partida')
 for (const faction of factionIds) {
   const match = new Match(faction,faction)
   const home = match.home(0)!, player = match.players[0]
@@ -350,6 +420,15 @@ for (const faction of factionIds) {
   const melee = match.addUnit(0,'melee',{x:290,y:790})
   const ranged = match.addUnit(0,'ranged',{x:390,y:790})
   const opponent = match.addUnit(1,'melee',{x:1800,y:790})
+  const sizes = [worker,melee,ranged].map(u=>visualRadius(faction,u.radius))
+  check(faction==='elves' ? sizes.join() === [worker.radius,melee.radius,ranged.radius].join() : new Set(sizes).size===1,
+    'Escala visual uniforme para humanos e orcs')
+  const art = (u: typeof melee) => {
+    const owner = match.players[u.side]
+    return unitArt(owner.faction,owner.era)
+  }
+  const first = faction==='elves' ? faction : faction+'1'
+  const second = faction==='elves' ? faction : faction+'2'
   const original = melee.stats
   const upgrades: number[] = []
   match.onBuildingEvent = (event,b) => {
@@ -371,9 +450,16 @@ for (const faction of factionIds) {
   const house = match.buildings.find(b => !b.side && b.type === 'house')!
   advance(match,3)
   check(player.era === 1 && house.progress > 0 && house.progress < 1,'Sem bônus antecipado')
+  check([worker,melee,ranged].every(u=>art(u)===first),'A arte aguarda a conclusão do avanço')
+  const fallen = match.addUnit(0,'ranged',{x:490,y:790})
+  fallen.hp = 0
   const progress = house.progress
   advance(match,1)
   check(player.era === 2 && !player.advancingUntil && upgrades.join() === '2','Conclusão da Era II')
+  check([worker,melee,ranged].every(u=>art(u)===second) && art(opponent)===first,
+    'Somente o dono da evolução recebe o novo equipamento')
+  check(match.effects.some(e=>e.type==='death' && e.era===1 && e.x===fallen.x),
+    'A queda conserva o equipamento da era anterior')
   check(home.maxHp === 1500 && home.hp === 750 && damaged(home),'Mantém danos e porcentagem de vida')
   check(house.maxHp === 360 && house.progress > progress && house.progress < 1 && hall.queue[0].elapsed > 3,
     'Avanço preserva construção e produção')
@@ -384,6 +470,7 @@ for (const faction of factionIds) {
   check(!match.advanceEra(hall),'Só o centro da cidade evolui a base')
   advance(match,16)
   const recruit = match.units.find(u => !u.side && u.role === 'melee' && u !== melee)!
+  check(art(recruit)===second,'Recruta treinado durante a evolução sai equipado para a Era II')
   check(recruit.maxHp === melee.maxHp && recruit.stats.damage === melee.stats.damage &&
     house.progress === 1 && Math.round(house.hp) === house.maxHp,'Novas unidades e obra concluída na Era II')
   player.gold = 999
@@ -392,6 +479,8 @@ for (const faction of factionIds) {
   check(match.advanceEra(home) && player.gold === 0,'Avanço por 1000 de ouro')
   advance(match,35)
   player.gold = 3000
+  check([worker,melee,ranged,recruit].every(u=>art(u)===faction) && art(opponent)===first,
+    'Era III preserva as folhas originais e a era do oponente')
   check(player.era === 3 && upgrades.join() === '2,3' && !match.advanceEra(home) &&
     player.gold === 3000,'Era máxima sem nova cobrança')
   check(home.maxHp === 1750 && home.hp === 875 && melee.stats.damage === Math.round(original.damage*1.4) &&

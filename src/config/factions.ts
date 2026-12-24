@@ -40,7 +40,7 @@ export const factions = {
     units: {
       worker: worker('Camponês'),
       melee: melee('Espadachim', 100, 12, 120, 15),
-      ranged: ranged('Besteiro', 125, 13, 75, 18, 184)
+      ranged: ranged('Arqueiro', 125, 13, 75, 18, 184)
     }
   },
   orcs: {
@@ -58,7 +58,7 @@ export const factions = {
     units: {
       worker: worker('Servo Élfico'),
       melee: melee('Guardião Élfico', 150, 17, 170, 21),
-      ranged: ranged('Arqueiro Élfico', 175, 18, 100, 25, 222)
+      ranged: ranged('Arqueira Élfica', 175, 18, 100, 25, 222)
     }
   }
 } satisfies Record<string, FactionConfig>

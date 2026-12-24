@@ -11,7 +11,9 @@ npm install
 npm run dev
 ```
 
-O comando inicia o Vite e o Colyseus juntos. Abra o endereço exibido pelo Vite, normalmente [localhost:5173](http://localhost:5173). Para conferir o servidor, abra [localhost:2567/health](http://localhost:2567/health). A resposta esperada é `{"status":"ok"}`. Use mouse e teclado, de preferência em 1280×720 ou mais.
+O comando inicia o Vite e o Colyseus juntos. Se o terminal estiver com um Node antigo, `npm run dev` procura a versão do `.nvmrc` já instalada pelo nvm e a usa apenas nesta execução. Para instalar dependências, testar ou compilar, use `nvm use` antes.
+
+Abra o endereço exibido pelo Vite, normalmente [localhost:5173](http://localhost:5173). Para conferir o servidor, abra [localhost:2567/health](http://localhost:2567/health). A resposta esperada é `{"status":"ok"}`. Use mouse e teclado, de preferência em 1280×720 ou mais.
 
 Para jogar sozinho, selecione sua facção, escolha o adversário ou mantenha **Aleatório** e clique em **Jogar solo**. Este modo funciona mesmo sem o servidor.
 
@@ -112,6 +114,30 @@ Os bônus são totais em relação à Era I, com os atributos arredondados para 
 
 A IA paga os mesmos preços. Depois da primeira e da segunda ofensivas, pode poupar para a próxima era se tiver operários suficientes e a base estiver segura.
 
+### Equipamento por era
+
+Quando o avanço termina, os humanos e orcs em campo e seus retratos mudam de aparência sem interromper as ordens. Quem sai da fila já usa o equipamento da era atual. Cada jogador evolui separadamente. As unidades caídas conservam o equipamento que usavam ao morrer.
+
+#### Humanos
+
+![Espadachim, arqueiro e camponês nas três eras](docs/humanos-eras.jpg)
+
+| Animações no jogo | Espadachim | Arqueiro | Camponês |
+| --- | --- | --- | --- |
+| [Era I](docs/humanos-era-1.webm) | Espada curta, sem armadura ou escudo | Arco de madeira e aljava | Picareta e roupa rústica |
+| [Era II](docs/humanos-era-2.webm) | Espada maior, capacete e túnica azul | Capuz azul e botas | Bandana azul e botas |
+| [Era III](docs/humanos-animacao.webm) | Armadura completa e escudo | Túnica e capuz | Túnica e capuz |
+
+#### Orcs
+
+![Guerreiro, arqueiro e peão orcs nas três eras](docs/orcs-eras.jpg)
+
+| Animações no jogo | Guerreiro | Arqueiro | Peão |
+| --- | --- | --- | --- |
+| [Era I](docs/orcs-era-1.webm) | Tacape curto de madeira | Arco e aljava com uma tira de couro | Picareta simples e cinto de corda |
+| [Era II](docs/orcs-era-2.webm) | Ombreira de couro e tacape reforçado | Capuz vermelho e braçadeiras | Bandana, botas e braçadeiras |
+| [Era III](docs/orcs-oito-animacao.webm) | Duas ombreiras com espinhos | Colete de couro e capuz | Colete com tiras cruzadas |
+
 ## Casas e população
 
 O contador ao lado do ouro começa em **4/7**. Cada operário, guerreiro ou atirador ocupa uma vaga. O painel indica separadamente as reservas das filas. Quando as vagas acabam, o contador fica vermelho e o jogo recusa novos pedidos sem descontar ouro.
@@ -150,7 +176,7 @@ A seta indica o trajeto para a mina. A picareta indica extração, a moeda e a s
 
 A música do menu começa no primeiro clique ou toque de tecla se o navegador bloquear a reprodução automática. A partida tem sua própria trilha. Pausar a partida ou ocultar a aba interrompe o áudio temporariamente.
 
-Os 14 MP3 ficam em [public/art/som](public/art/som). Cada facção tem um som de golpe corpo a corpo. Arqueiros e besteiros compartilham o som de disparo.
+Os 14 MP3 ficam em [public/art/som](public/art/som). Cada facção tem um som de golpe corpo a corpo. Os arqueiros das três facções compartilham o som de disparo.
 
 [Ouça os efeitos em uma batalha de demonstração sem música](docs/sons.webm).
 
@@ -167,9 +193,9 @@ Sons idênticos simultâneos são agrupados. Os volumes, os pontos de início e 
 
 | Facção | Centro da cidade na Era III | Treino corpo a corpo | Treino à distância |
 | --- | --- | --- | --- |
-| Humanos | Castelo → Camponês | Quartel → Espadachim | Campo de Tiro → Besteiro |
+| Humanos | Castelo → Camponês | Quartel → Espadachim | Campo de Tiro → Arqueiro |
 | Orcs | Castelo da Horda → Peão Orc | Quartel da Horda → Guerreiro Orc | Tenda dos Arqueiros → Arqueiro Orc |
-| Elfos | Castelo Ancestral → Servo Élfico | Quartel dos Guardiões → Guardião Élfico | Campo dos Arqueiros → Arqueiro Élfico |
+| Elfos | Castelo Ancestral → Servo Élfico | Quartel dos Guardiões → Guardião Élfico | Campo dos Arqueiros → Arqueira Élfica |
 
 Operários têm estatísticas iguais e não atacam. Orcs treinam tropas baratas e rápidas. Elfos pagam mais por soldados resistentes e arqueiros de maior alcance. Humanos ficam entre os dois. Soldados parados detectam adversários próximos e têm um limite de perseguição. Uma ordem explícita de ataque mantém o alvo até sua destruição ou nova ordem.
 
@@ -199,11 +225,19 @@ Há um mapa simétrico, três minas finitas de 10.000 de ouro e visão completa 
 
 ## Sprites direcionais
 
-[Ver a caminhada dos camponeses em uma partida](docs/movimento.webm) · [Ver os novos orcs em combate e na mina](docs/orcs.webm)
+Os humanos têm oito direções na [Era I](public/art/movimento/humanos-1.png), na [Era II](public/art/movimento/humanos-2.png) e na [Era III](public/art/movimento/humanos.png). O jogo espelha três vistas laterais e usa a pose frontal no retrato da unidade. Os ajustes de ângulo e de alinhamento ficam em [directionalSprites.ts](src/view/directionalSprites.ts).
 
-As folhas originais estão em [public/art/movimento](public/art/movimento). Cada facção possui três linhas de personagens e quatro colunas de direções. A orientação segue o próximo ponto da rota. Ao chegar, cada unidade mantém a última direção ou se volta para o alvo da tarefa.
+![Arqueiro, espadachim e camponês em oito direções](docs/humanos-oito-direcoes.jpg)
 
-Em [src/view/actors.ts](src/view/actors.ts), `anchors` define o centro do corpo, a altura dos pés e a região das pernas em pixels para cada pose. O Phaser cria 12 quadros de caminhada por direção. O valor `stride` controla a distância de um ciclo completo, sem alterar a velocidade das unidades. Nas diagonais, o jogo escolhe uma das duas direções vizinhas e evita alternar quando o trajeto muda pouco.
+Os orcs usam oito direções na [Era I](public/art/movimento/orcs-1.png), na [Era II](public/art/movimento/orcs-2.png) e na [Era III](public/art/movimento/orcs-oito.png). Ao parar, cada orc mantém a direção da última passada ou se volta para o alvo.
+
+![Arqueiro, guerreiro e peão orcs em oito direções no mapa](docs/orcs-oito-direcoes.jpg)
+
+Os [elfos](public/art/movimento/elfos.png) usam oito direções. As três linhas mostram a arqueira, o guardião e o servo. Ao chegar, cada unidade mantém a última direção ou se volta para o alvo da tarefa.
+
+![Arqueira, guardião e servo em oito direções](docs/elfos-oito-direcoes.jpg)
+
+O Phaser cria 24 quadros de caminhada por direção para as três facções. Em [actors.ts](src/view/actors.ts), `stride` controla a distância de um ciclo completo, sem alterar a velocidade das unidades.
 
 [Veja as nove unidades respirando em uma demonstração ampliada](docs/respiracao.webm).
 
@@ -211,11 +245,29 @@ Em repouso, cada personagem respira em um ciclo de 3,1 a 4 segundos. Os ombros e
 
 ## Ações das unidades
 
-[Ver coleta, golpes e disparos em uma partida de teste](docs/acoes.webm)
+[Ver as animações dos elfos no jogo, ampliadas e em câmera lenta](docs/elfos-animacao.webm)
 
-As folhas de [ação](public/art/acao) têm as mesmas quatro direções da caminhada. As linhas de humanos e elfos mostram o combatente corpo a corpo, o atirador e o operário. As duas folhas `orcs-rusticos.png` usam a ordem peão, guerreiro com tacape e arqueiro. As folhas originais `orcs.png` estão preservadas. Em `src/view/actors.ts`, `actionAnchors` alinha os pés dessas poses com os da caminhada.
+A [arqueira](public/art/acao/elfos-arco.png), o [guardião](public/art/acao/elfos-espada.png) e o [servo](public/art/acao/elfos-picareta.png) têm cinco poses por ação em cada direção. A [folha de queda dos elfos](public/art/queda/elfos.png) contém quatro etapas por unidade.
 
-Cada ataque usa a direção do alvo no instante do golpe ou do disparo. O operário dá três picaretadas por carga, com duração proporcional a `economy.gatherTime`. A pose de frente e a de costas mostram a preparação. As laterais mostram a picareta junto ao chão. O deslocamento interrompe a animação de ação.
+Cada ação humana tem cinco poses em oito direções. A queda tem quatro etapas por unidade.
+
+| Era | Mineração | Golpe | Disparo | Queda |
+| --- | --- | --- | --- | --- |
+| I | [Picareta](public/art/acao/humanos-1-picareta.png) | [Espada](public/art/acao/humanos-1-espada.png) | [Arco](public/art/acao/humanos-1-arco.png) | [Queda](public/art/queda/humanos-1.png) |
+| II | [Picareta](public/art/acao/humanos-2-picareta.png) | [Espada](public/art/acao/humanos-2-espada.png) | [Arco](public/art/acao/humanos-2-arco.png) | [Queda](public/art/queda/humanos-2.png) |
+| III | [Picareta](public/art/acao/humanos-picareta.png) | [Espada](public/art/acao/humanos-espada.png) | [Arco](public/art/acao/humanos-arco.png) | [Queda](public/art/queda/humanos.png) |
+
+Cada ação dos orcs tem cinco poses em oito direções. A queda tem quatro etapas por unidade.
+
+| Era | Mineração | Golpe | Disparo | Queda |
+| --- | --- | --- | --- | --- |
+| I | [Picareta](public/art/acao/orcs-1-picareta.png) | [Tacape](public/art/acao/orcs-1-tacape.png) | [Arco](public/art/acao/orcs-1-arco.png) | [Queda](public/art/queda/orcs-1.png) |
+| II | [Picareta](public/art/acao/orcs-2-picareta.png) | [Tacape](public/art/acao/orcs-2-tacape.png) | [Arco](public/art/acao/orcs-2-arco.png) | [Queda](public/art/queda/orcs-2.png) |
+| III | [Picareta](public/art/acao/orcs-oito-picareta.png) | [Tacape](public/art/acao/orcs-oito-tacape.png) | [Arco](public/art/acao/orcs-oito-arco.png) | [Queda](public/art/queda/orcs-oito.png) |
+
+Nas três facções, o quarto quadro coincide com o golpe, a soltura da flecha ou a faísca e o som da picareta. Se o primeiro ataque for imediato, a animação começa no impacto.
+
+Cada ataque usa a direção do alvo no instante do golpe ou do disparo. O operário dá três picaretadas por carga, com duração proporcional a `economy.gatherTime`. O deslocamento interrompe a mineração.
 
 ## Danos e quedas
 

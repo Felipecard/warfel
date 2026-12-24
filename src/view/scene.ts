@@ -1,6 +1,6 @@
 import Phaser from 'phaser'
 import { rules, world } from '../config/rules'
-import { factionIds } from '../config/factions'
+import { matchArt, unitSheets } from './unitArt'
 import type { Battle } from '../shared/battle'
 import { clamp, copy, distance } from '../game/movement'
 import type { Point } from '../game/types'
@@ -11,17 +11,20 @@ import { prepareAftermath } from './aftermath'
 import { loadStructures, prepareStructures } from './structures'
 
 class Battlefield extends Phaser.Scene {
+  private readonly art
   private hud!: Hud
   private view!: Renderer
   private keys = new Set<string>()
   private pointer = { x: 0, y: 0 }
   private start?: Point
+  private lastTreeClick?: number
   private networkDebug = false
   private ended = false
   private abort = new AbortController()
 
   constructor(private match: Battle, private pauseGame: () => void, private finish: (victory: boolean) => void) {
     super('battle')
+    this.art = matchArt(match.players.map(p=>p.faction))
   }
 
   preload() {
@@ -32,11 +35,14 @@ class Battlefield extends Phaser.Scene {
     this.load.spritesheet('casas','/art/casas.png',{ frameWidth: 724, frameHeight: 724 })
     this.load.spritesheet('vilas','/art/vilas.png', { frameWidth: 512, frameHeight: 512 })
     this.load.spritesheet('arvoredo','/art/arvoredo.png', { frameWidth: 418, frameHeight: 418 })
-    for (const faction of factionIds) {
-      const sheet = faction === 'orcs' ? 'orcs-rusticos' : faction
-      this.load.image(faction,'/art/movimento/' + sheet + '.png')
-      this.load.image('action-' + faction,'/art/acao/' + sheet + '.png')
-      this.load.image('queda-' + faction,'/art/queda/' + faction + '.png')
+    for (const faction of this.art) {
+      const name = unitSheets[faction]
+      const weapon = faction.startsWith('orcs') ? 'tacape' : 'espada'
+      this.load.image(faction,'/art/movimento/' + name + '.png')
+      this.load.image('queda-' + faction,'/art/queda/' + name + '.png')
+      this.load.image(faction+'-worker','/art/acao/'+name+'-picareta.png')
+      this.load.image(faction+'-melee','/art/acao/'+name+'-'+weapon+'.png')
+      this.load.image(faction+'-ranged','/art/acao/'+name+'-arco.png')
     }
   }
 
@@ -46,10 +52,10 @@ class Battlefield extends Phaser.Scene {
   private get paused() { return el<HTMLDialogElement>('dialog').open || this.ended }
 
   create() {
-    prepareActors(this)
+    prepareActors(this,this.art)
     prepareCastles(this)
     prepareStructures(this)
-    prepareAftermath(this)
+    prepareAftermath(this,this.art)
     this.hud = new Hud(this.match, this.pauseGame, this.textures)
     this.match.onNotice = message => this.hud.toast(message)
     this.view = new Renderer(this, this.match)
@@ -80,11 +86,22 @@ class Battlefield extends Phaser.Scene {
     })
   }
 
-  private select(shift: boolean) {
+  private select({ shiftKey: shift, timeStamp }: PointerEvent) {
     const a = this.start!, b = this.cursor
     const picked = this.pick(b)
     const hud = this.hud
     const dragging = distance(a,b)*this.cam.zoom > 5
+    const previous = this.lastTreeClick
+    this.lastTreeClick = undefined
+    if (!this.match.online && !dragging && !picked && hud.mode === 'normal' &&
+        this.view.isSecretTree(a) && this.view.isSecretTree(b)) {
+      if (previous !== undefined && timeStamp-previous <= 400) {
+        const side = this.match.side
+        this.match.players[side].gold += 1000
+        this.match.effects.push({ type: 'gold', ...copy(b), side, text: '+1.000', age: 0, duration: 1 })
+      } else this.lastTreeClick = timeStamp
+      return
+    }
     hud.mode = 'normal'
     if (!shift || (!dragging && picked && !('role' in picked && picked.side === this.match.side)) || !hud.units.length) hud.selected.clear()
     if (dragging) {
@@ -105,6 +122,7 @@ class Battlefield extends Phaser.Scene {
     canvas.addEventListener('contextmenu', e => e.preventDefault(), options)
     canvas.addEventListener('pointermove', e => this.point(e), options)
     canvas.addEventListener('pointerdown', e => {
+      if (e.button !== 0 || hud.placing) this.lastTreeClick = undefined
       if (this.paused) return
       this.point(e)
       const goal = this.cursor
@@ -125,11 +143,12 @@ class Battlefield extends Phaser.Scene {
     canvas.addEventListener('pointerup', e => {
       if (this.start && e.button === 0 && !this.paused) {
         this.point(e)
-        this.select(e.shiftKey)
+        this.select(e)
       }
       this.start = undefined
     },options)
     canvas.addEventListener('wheel', e => {
+      this.lastTreeClick = undefined
       e.preventDefault()
       if (this.paused) return
       this.point(e)
@@ -172,6 +191,7 @@ class Battlefield extends Phaser.Scene {
     if (this.paused) {
       this.keys.clear()
       this.start = undefined
+      this.lastTreeClick = undefined
       if (this.ended || !this.match.online) return
     }
     const dt = Math.min(delta/1000, .15)
