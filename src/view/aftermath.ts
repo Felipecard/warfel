@@ -49,6 +49,8 @@ export function prepareAftermath(scene: Phaser.Scene, art: ReadonlySet<UnitArt>)
 
 // Focos de incêndio em relação ao centro de cada telhado, na ordem do atlas.
 const hotspots = {
+  // Telhado ou plataforma de cada torre.
+  torres: Array.from({ length: 9 }, () => [-.04,-.24]),
   'era-1-danos': [
     [-.21,-.07],[-.25,-.02],[-.18,-.14],
     [-.21,-.04],[-.21,-.02],[-.20,-.02],
@@ -85,7 +87,13 @@ export class Aftermath {
       if (!sprite.frame.customPivot) sprite.setOrigin(.5)
     }
     this.count++
-    return sprite.setPosition(x,y).setDepth(depth).setAlpha(alpha).setFlipX(false)
+    return sprite.setPosition(x,y).setDepth(depth).setAlpha(alpha).setFlipX(false).setRotation(0)
+  }
+
+  // Flecha com a ponta em (x, y), apontando no ângulo do voo.
+  arrow(x: number, y: number, angle: number, length: number) {
+    const sprite = this.image('flecha', x, y, y + 150, 1)
+    return sprite.setOrigin(1, .5).setScale(length / sprite.width).setRotation(angle)
   }
 
   finish() {

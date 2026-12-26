@@ -2,6 +2,7 @@ import type { Match } from '../src/game/match'
 import type { Side, Unit } from '../src/game/types'
 import type { PlayCommand } from '../src/shared/protocol'
 import { inside } from '../src/game/movement'
+import { needsWork } from '../src/game/economy'
 
 const invalid = 'Ordem inválida.'
 export function execute(game: Match, side: Side, cmd: PlayCommand): string | void {
@@ -17,12 +18,22 @@ export function execute(game: Match, side: Side, cmd: PlayCommand): string | voi
     }
     case 'RESUME_BUILD': {
       const worker = own(cmd.workerId), site = building(cmd.buildingId)
-      if (!worker || worker.role !== 'worker' || !site || site.progress >= 1) return invalid
+      if (!worker || worker.role !== 'worker' || !site || !needsWork(site)) return invalid
       return game.command([worker],site,site)
     }
     case 'ADVANCE_ERA': {
       const home = building(cmd.buildingId)
       if (!home || !game.advanceEra(home)) return 'Não é possível avançar de era agora.'
+      return
+    }
+    case 'CANCEL_UNIT': {
+      const site = building(cmd.buildingId)
+      if (!site || !game.dequeue(site,cmd.index)) return invalid
+      return
+    }
+    case 'SET_RALLY': {
+      const site = building(cmd.buildingId)
+      if (!site || !game.setRally(site,{x:cmd.x,y:cmd.y})) return invalid
       return
     }
     case 'TRAIN_UNIT': {
@@ -48,7 +59,7 @@ export function execute(game: Match, side: Side, cmd: PlayCommand): string | voi
     }
     case 'ATTACK': {
       const target = game.target(cmd.targetEntityId)
-      if (!target || target.hp <= 0 || target.side === side || group.some(u=>u.role === 'worker')) return invalid
+      if (!target || target.hp <= 0 || target.side === side) return invalid
       return game.command(group,target,target)
     }
     case 'GATHER': {

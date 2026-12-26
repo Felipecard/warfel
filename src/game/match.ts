@@ -1,12 +1,12 @@
 import { Battle } from '../shared/battle'
 import { type Role, type Structure, type Faction, type Buildable } from '../config/factions'
-import { buildings, economy, fall, rules, world } from '../config/rules'
+import { buildings, economy, fall, rules, world, zone, type Difficulty } from '../config/rules'
 import { nextEra, troopStats, upgraded } from '../config/eras'
-import { approach, copy, formation, separate } from './movement'
-import type { Unit, Building, Point, Effect, Order, Side, ObjectOnMap, Target } from './types'
+import { approach, copy, distance, formation, inside, separate } from './movement'
+import { emptyStats, type Unit, type Building, type Point, type Effect, type Order, type Side, type ObjectOnMap, type Target } from './types'
 import { EnemyAI } from './ai'
-import { work, produce } from './economy'
-import { damaged, fight } from './combat'
+import { needsWork, work, produce } from './economy'
+import { afterFight, damaged, fight, guard } from './combat'
 
 const mirror = (p: Point) => ({ x: world.width - p.x, y: world.height - p.y })
 
@@ -14,14 +14,17 @@ export class Match extends Battle {
   readonly ai?: EnemyAI
   private accumulator = 0
   private nextId = 0
-  onUnitEvent?: (event: 'attack' | 'trained' | 'workerOrder' | 'death' | 'pickaxe', unit: Unit) => void =
+  onUnitEvent?: (event: 'attack' | 'trained' | 'workerOrder' | 'death' | 'pickaxe' | 'hammer', unit: Unit) => void =
     (event,u) => this.onSound?.({event,side:u.side,role:u.role})
   onBuildingEvent?: (event: 'completed' | 'damaged' | 'destroyed' | 'advanced', building: Building) => void =
     (event,b) => this.onSound?.({event,side:b.side})
 
-  constructor(player: Faction, enemy: Faction, useAI = true) {
-    super([{ faction: player, gold: economy.gold, era: 1 }, { faction: enemy, gold: economy.gold, era: 1 }],0,false)
-    if (useAI) this.ai = new EnemyAI()
+  constructor(player: Faction, enemy: Faction, useAI = true, difficulty: Difficulty = 'normal') {
+    super([
+      { faction: player, gold: economy.gold, era: 1, stats: emptyStats() },
+      { faction: enemy, gold: economy.gold, era: 1, stats: emptyStats() }
+    ],0,false)
+    if (useAI) this.ai = new EnemyAI(difficulty)
     for (const side of [0, 1] as const) {
       const at = side === 0 ? copy : mirror
       this.addBuilding(side, 'main', at(world.home))
@@ -102,10 +105,25 @@ export class Match extends Battle {
   enqueue(b: Building, role: Role) {
     const cost = this.faction(b.side).units[role].cost
     const player = this.players[b.side]
-    if (this.winner !== undefined || b.hp <= 0 || b.progress < 1 || player.gold < cost ||
+    if (this.winner !== undefined || b.hp <= 0 || b.progress < 1 || player.gold < cost || b.queue.length >= rules.queueLimit ||
         buildings[b.type].trains !== role || !this.population(b.side).free) return false
     player.gold -= cost
     b.queue.push({ role, elapsed: 0 })
+    return true
+  }
+
+  // Cancela um item da fila e devolve todo o ouro, mesmo se já estiver em produção.
+  dequeue(b: Building, index: number) {
+    const item = b.queue[index]
+    if (this.winner !== undefined || !item || b.hp <= 0) return false
+    b.queue.splice(index, 1)
+    this.players[b.side].gold += this.faction(b.side).units[item.role].cost
+    return true
+  }
+
+  setRally(b: Building, p: Point) {
+    if (this.winner !== undefined || b.hp <= 0 || !buildings[b.type].trains || !inside(p, 0)) return false
+    b.rally = copy(p)
     return true
   }
 
@@ -116,7 +134,7 @@ export class Match extends Battle {
         player.gold < cost || !this.validSite(p,type)) return false
     player.gold -= cost
     const site = this.addBuilding(worker.side, type, p)
-    this.order(worker, { type: 'build', site: site.id })
+    this.order(worker, { type: 'build', site: site.id, time: 0 })
     this.onUnitEvent?.('workerOrder', worker)
     return true
   }
@@ -131,10 +149,8 @@ export class Match extends Battle {
   command(group: Unit[], p: Point, obj?: ObjectOnMap) {
     if (!group.length || this.winner !== undefined) return
     const workers = group.filter(u => u.role === 'worker')
-    const soldiers = group.filter(u => u.role !== 'worker')
     if (obj && 'side' in obj && obj.side !== group[0].side) {
-      if (!soldiers.length) return 'Operários não atacam.'
-      for (const u of soldiers) this.order(u, { type: 'attack', target: obj.id })
+      for (const u of group) this.order(u, { type: 'attack', target: obj.id })
       this.effect('command', obj)
       return
     } else if (obj?.kind === 'mine' && workers.length) {
@@ -142,10 +158,10 @@ export class Match extends Battle {
       for (const u of workers) this.order(u, {
         type: 'gather', mine: obj.id, phase: u.cargo ? 'return' : 'travel', time: 0
       })
-    } else if (obj?.kind === 'building' && obj.progress < 1 && workers.length) {
+    } else if (obj?.kind === 'building' && needsWork(obj) && workers.length) {
       const current = this.units.find(u => u.order.type === 'build' && u.order.site === obj.id)
-      if (current) this.order(current, { type: 'idle' })
-      this.order(workers[0], { type: 'build', site: obj.id })
+      if (current && current !== workers[0]) this.order(current, { type: 'idle' })
+      this.order(workers[0], { type: 'build', site: obj.id, time: 0 })
     } else {
       for (const slot of formation(group, p)) this.order(slot.unit, { type: 'move', goal: slot.goal })
       this.effect('move', p)
@@ -157,7 +173,7 @@ export class Match extends Battle {
   }
 
   effect(type: Effect['type'], p: Point & { side?: Side }, text?: string, end?: Point) {
-    const duration = type === 'gold' ? 1 : type === 'shot' ? 0.2 : 0.45
+    const duration = type === 'gold' ? 1 : type === 'shot' ? 0.3 : 0.45
     this.effects.push({ type, ...copy(p), side: p.side, age: 0, duration, text, end: end && copy(end) })
   }
 
@@ -167,11 +183,16 @@ export class Match extends Battle {
       if (obj.kind === 'unit') {
         this.effects.push({ type: 'death', x, y, radius, side, era: this.players[side].era, facing: obj.facing, role: obj.role,
           age: 0, duration: fall.landing + fall.rest + fall.fade })
+        this.players[side].stats.lost++
         this.onUnitEvent?.('death', obj)
       } else {
         this.effects.push({ type: 'collapse', x, y, radius, age: 0, duration: .85 })
+        this.players[side].stats.razed++
         this.onBuildingEvent?.('destroyed', obj)
-        if (obj.type === 'main') this.winner = side === 0 ? 1 : 0
+        if (obj.type === 'main') {
+          this.winner = side === 0 ? 1 : 0
+          this.reason = 'destroyed'
+        }
       }
     }
     this.units = this.units.filter(u => u.hp > 0)
@@ -179,8 +200,26 @@ export class Match extends Battle {
     for (const u of this.units) {
       const o = u.order
       if (dead.some(d => ('target' in o && o.target === d.id) || ('site' in o && o.site === d.id))) {
-        this.order(u, { type: 'idle' })
+        this.order(u, afterFight(o))
       }
+    }
+  }
+
+  // Maioria de unidades de combate dentro do círculo enche a barra; empate congela.
+  private updateZone(dt: number) {
+    if (this.time < zone.opensAt) return
+    const count = [0, 0]
+    for (const u of this.units) {
+      if (u.hp > 0 && u.role !== 'worker' && distance(u, zone) <= zone.radius) count[u.side]++
+    }
+    const state = this.zone
+    state.contested = count[0] > 0 && count[1] > 0
+    state.holder = count[0] > count[1] ? 0 : count[1] > count[0] ? 1 : undefined
+    if (state.holder === undefined) return
+    const control = state.control[state.holder] = Math.min(1, state.control[state.holder] + dt / zone.hold)
+    if (control >= 1 && this.winner === undefined) {
+      this.winner = state.holder
+      this.reason = 'zone'
     }
   }
 
@@ -197,13 +236,20 @@ export class Match extends Battle {
   }
 
   step(dt = rules.step) {
-    if (this.winner !== undefined) return
+    if (this.winner !== undefined) {
+      // A partida está decidida, mas o desabamento e as quedas seguem animando.
+      this.effects = this.effects.filter(e => (e.age += dt) < e.duration)
+      return
+    }
     this.time += dt
     this.effects = this.effects.filter(e => (e.age += dt) < e.duration)
     this.updateEra(0)
     this.updateEra(1)
     this.ai?.step(this, dt)
-    for (const b of this.buildings) produce(this, b, dt)
+    for (const b of this.buildings) {
+      produce(this, b, dt)
+      guard(this, b, dt)
+    }
     const obstacles = this.obstacles
     for (const u of this.units) {
       if (u.hp <= 0) continue
@@ -211,13 +257,14 @@ export class Match extends Battle {
       u.cooldown = Math.max(0, u.cooldown - dt)
       if (u.order.type === 'move') {
         if (approach(u, u.order.goal, 2, dt, obstacles)) this.order(u, { type: 'idle' })
-      } else if (u.role === 'worker') work(this, u, dt, obstacles)
+      } else if (u.role === 'worker' && u.order.type !== 'attack') work(this, u, dt, obstacles)
       else fight(this, u, dt, obstacles)
       if (!u.moving) u.walkDistance = 0
       if (u.moving || !u.cooldown) u.strikeFacing = undefined
     }
     const dead = [...this.units, ...this.buildings].filter(o => o.hp <= 0)
     if (dead.length) this.removeDead(dead)
+    if (this.winner === undefined) this.updateZone(dt)
     for (const b of this.buildings) {
       if (!damaged(b)) b.damagedAt = undefined
       else if (b.damagedAt === undefined) {

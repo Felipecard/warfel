@@ -5,13 +5,14 @@ import type { Side } from '../src/game/types'
 import { commandSchema, tickRate, patchMs, type Feedback } from '../src/shared/protocol'
 import { GameState, PlayerState } from '../src/shared/state'
 import { execute } from './commands'
+import type { Reason } from '../src/shared/battle'
 import { sync } from './sync'
 
 export class GameRoom extends Room<{state: GameState}> {
   maxClients = 2
   maxMessagesPerSecond = 40
   patchRate = patchMs
-  state = new GameState({phase:'lobby',tick:0,winner:-1,reason:''})
+  state = new GameState({phase:'lobby',tick:0,winner:-1,reason:'',zone0:0,zone1:0,zoneHolder:-1,zoneContested:false})
   private game?: Match
   private feedback: Feedback = {visuals:[],sounds:[]}
   private sent = new WeakSet<object>()
@@ -59,7 +60,8 @@ export class GameRoom extends Room<{state: GameState}> {
     const players = this.state.players
     const side = [...players.values()].some(p=>p.side === 0) ? 1 : 0
     players.set(client.sessionId,new PlayerState({
-      side, faction:side ? 'orcs' : 'humans', ready:false, connected:true, gold:0, era:1, advancingUntil:0
+      side, faction:side ? 'orcs' : 'humans', ready:false, connected:true, gold:0, era:1, advancingUntil:0,
+      trainedWorkers:0, trainedMelee:0, trainedRanged:0, mined:0, lost:0, built:0, razed:0
     }))
     this.log('Player '+(side+1)+' joined')
   }
@@ -81,7 +83,7 @@ export class GameRoom extends Room<{state: GameState}> {
         this.sent.add(effect)
         this.feedback.visuals.push({...effect})
       }
-      if (game.winner !== undefined) this.end(game.winner,'destroyed')
+      if (game.winner !== undefined) this.end(game.winner,game.reason ?? 'destroyed')
       sync(this.state,game)
       if (this.feedback.sounds.length || this.feedback.visuals.length) {
         this.broadcast('feedback',this.feedback)
@@ -90,7 +92,7 @@ export class GameRoom extends Room<{state: GameState}> {
     },tickRate)
   }
 
-  private end(winner: Side, reason: 'destroyed' | 'disconnect') {
+  private end(winner: Side, reason: Reason) {
     this.setTimestep()
     this.state.winner = winner
     this.state.reason = reason

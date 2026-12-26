@@ -1,20 +1,32 @@
 import type { Battle } from './shared/battle'
+import type { Faction } from './config/factions'
 
 const folder = '/art/som/'
 // Compensa a diferença de volume e o silêncio inicial de cada gravação.
 const effects = {
   click: { file: 'click-mouse-menu', gain: .29, offset: .362, gap: .025 },
   pickaxe: { file: 'picareta-operario-batendo', gain: .12, offset: .038, gap: .16 },
+  // Uma única martelada da gravação, com volume próximo ao da picareta.
+  hammer: { file: 'consertando-ou-construindo', gain: .6, offset: 7.04, gap: .16 },
   completed: { file: 'construcao-concluida', gain: .48, offset: .028, gap: .45 },
   end: { file: 'fim-de -jogo', gain: .4, offset: .075, gap: 1 },
+  victory: { file: 'vitoria', gain: .5, offset: .02, gap: 1 },
+  orcsVictory: { file: 'orcs-vencendo', gain: .7, offset: .93, gap: 1 },
+  begin: { file: 'incio-game', gain: .3, offset: 1, gap: 1 },
+  advanced: { file: 'passando-de -era', gain: .9, offset: .23, gap: 1 },
   humans: { file: 'ataque-humano', gain: .34, offset: .034, gap: .22 },
   orcs: { file: 'ataque-orc', gain: .23, offset: .045, gap: .35 },
   elves: { file: 'ataque-elfo', gain: 1.85, offset: .105, gap: .22 },
   arrow: { file: 'flecha', gain: .88, offset: .175, gap: .15 },
   trained: { file: 'nascimento-tropa', gain: .92, offset: .13, gap: .25 },
   workerOrder: { file: 'operario-ordem', gain: .95, offset: 1.11, gap: .6 },
+  orcWorkerOrder: { file: 'operario-orc', gain: .38, offset: .04, gap: .6 },
   death: { file: 'morte', gain: .59, offset: .08, gap: .2 },
-  collapse: { file: 'construçao-quebrando', gain: .55, offset: .78, gap: .85 }
+  collapse: { file: 'construçao-quebrando', gain: .55, offset: .78, gap: .85 },
+  destroyed: { file: 'predio-destruido', gain: .25, offset: .04, gap: .85 },
+  alarm: { file: 'sino-ataque', gain: .8, offset: .08, gap: 4 },
+  // Gravação bem mais alta que as outras: volume reduzido para ficar próximo do sino.
+  horn: { file: 'corneta-inicio-tomada-area-central', gain: .22, offset: .1, gap: 5 }
 }
 type Recording = keyof typeof effects
 type Sound = Recording | 'crack'
@@ -29,6 +41,7 @@ class GameAudio {
   private active = new Set<AudioBufferSourceNode>()
   private next = new Map<Sound, number>()
   private paused = false
+  private faction?: Faction
   muted = false
 
   constructor() {
@@ -103,11 +116,26 @@ class GameAudio {
     this.sync()
   }
 
-  finish() {
-    // Deixa o som da queda do castelo terminar por cima do resultado.
-    this.play('end')
+  finish(victory: boolean) {
+    // Toca junto com o menu de resultado, alguns segundos depois da queda do castelo.
+    this.play(!victory ? 'end' : this.faction === 'orcs' ? 'orcsVictory' : 'victory')
     this.paused = true
     this.music.pause()
+  }
+
+  // Sino do aviso de ataque.
+  alarm() {
+    this.play('alarm')
+  }
+
+  // Zona da vitória: corneta ao despertar, conclusão quando você domina, sino quando perde.
+  zone(event: 'open' | 'taken' | 'lost') {
+    this.play(event === 'open' ? 'horn' : event === 'taken' ? 'completed' : 'alarm')
+  }
+
+  // Toca quando a tela de carregamento some e a batalha aparece.
+  begin() {
+    this.play('begin')
   }
 
   menu() {
@@ -122,11 +150,13 @@ class GameAudio {
     this.prepare()
     this.music.volume = .17
     this.music.src = folder + 'musica-fundo-jogo.mp3'
+    this.faction = match.players[match.side].faction
     this.pause(false)
     match.onSound = ({event,role,side}) => {
-      if (event === 'attack') this.play(role === 'ranged' ? 'arrow' : match.players[side].faction)
-      else if (event === 'damaged' || event === 'destroyed') this.play(event === 'damaged' ? 'crack' : 'collapse')
-      else if (event === 'death' || side === match.side) this.play(event === 'advanced' ? 'completed' : event)
+      if (event === 'attack') this.play(role === 'ranged' ? 'arrow' : role === 'worker' ? 'pickaxe' : match.players[side].faction)
+      else if (event === 'damaged' || event === 'destroyed') this.play(event === 'damaged' ? 'crack' : 'destroyed')
+      else if (event === 'workerOrder' && side === match.side && this.faction === 'orcs') this.play('orcWorkerOrder')
+      else if (event === 'death' || side === match.side) this.play(event)
     }
   }
 
@@ -152,11 +182,8 @@ class GameAudio {
       source.start(0,offset,.72)
     } else if (sound === 'workerOrder') {
       source.start(0,offset,.79)
-    } else if (sound === 'click' || sound === 'pickaxe') {
+    } else if (sound === 'click' || sound === 'pickaxe' || sound === 'hammer') {
       source.start(0,offset,sound === 'click' ? .18 : .35)
-    } else if (sound === 'end') {
-      // O primeiro impacto do castelo vem antes da vinheta.
-      source.start(ctx.currentTime+.55,offset)
     } else source.start(0,offset)
   }
 

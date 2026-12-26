@@ -12,6 +12,7 @@
     <section id="battle" hidden>
       <div id="field"></div>
       <div id="top"></div>
+      <div id="zone" aria-label="Zona da vitória"></div>
       <div id="toast" role="status"></div>
       <pre id="debug" hidden></pre>
       <footer id="hud">
@@ -19,6 +20,10 @@
         <div id="panel"></div>
       </footer>
     </section>
+    <div id="loading" role="status" aria-live="polite" hidden>
+      <div class="spinner" aria-hidden="true"></div>
+      <p>Preparando a batalha… <span id="loading-progress">0%</span></p>
+    </div>
     <dialog id="dialog"></dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>

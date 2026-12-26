@@ -2,7 +2,7 @@ import Phaser from 'phaser'
 import { factionIds, type Buildable } from '../config/factions'
 import { unitArt, visualRadius } from './unitArt'
 import { buildingArt } from './structures'
-import { buildings, rules, world } from '../config/rules'
+import { buildings, economy, rules, world, zone } from '../config/rules'
 import type { Battle } from '../shared/battle'
 import type { ObjectOnMap, Point, Unit } from '../game/types'
 import { Terrain } from './terrain'
@@ -32,7 +32,8 @@ export function prepareCastles(scene: Phaser.Scene) {
 type Motion = DirectionalLook & { walked: number; untilReach?: number }
 
 export function mapArt(game: Battle, obj: ObjectOnMap, look?: Motion) {
-  if (obj.kind === 'mine') return { key: 'arvoredo', index: 6 }
+  // O monte de ouro encolhe em três estágios: cheio, metade e quase esgotado.
+  if (obj.kind === 'mine') return { key: 'ouro', index: obj.gold > economy.mineGold/2 ? 0 : obj.gold > economy.mineLow ? 1 : 2 }
   if (obj.kind === 'rock') return { key: 'arvoredo', index: obj.radius > 50 ? 7 : 8 }
   const { era, faction } = game.players[obj.side]
   if (obj.kind === 'unit') {
@@ -45,7 +46,9 @@ export function mapArt(game: Battle, obj: ObjectOnMap, look?: Motion) {
 const buildingScale = 2.65
 const elevation = .123
 // Compensa as margens da arte danificada para manter a base no mesmo lugar.
-const damageLift = { main: .04, house: .02, military: .026, archery: .02 }
+const damageLift = { main: .04, house: .02, military: .026, archery: .02, tower: 0 }
+// A torre é alta e estreita: a célula é maior e a base fica perto do rodapé.
+const towerScale = 4.9, towerBase = .4
 
 export class Renderer {
   private objects = new Map<number, {
@@ -151,6 +154,8 @@ export class Renderer {
     if (enemy) {
       const gap = distance(u,enemy)-u.radius-enemy.radius-u.stats.range
       untilReach = Math.max(0,gap/u.stats.speed)
+      // Perseguindo quem foge, anda normalmente e só ergue a arma no instante do golpe.
+      if (u.moving && enemy.kind === 'unit' && enemy.moving && untilReach > rules.whiff) untilReach = undefined
     }
     if (!u.moving) {
       if (order.type === 'build') target = this.match.target(order.site)
@@ -168,12 +173,38 @@ export class Renderer {
     return {...look,walked,untilReach}
   }
 
+  // Círculo da zona da vitória no chão. Dormindo: tracejado pálido. Desperta: cor de
+  // quem domina, amarelo pulsante na disputa, e um anel que mostra a barra do dono.
+  private zone() {
+    const game = this.match, g = this.ground, state = game.zone
+    const { x, y, radius } = zone
+    const open = game.time >= zone.opensAt
+    if (!open) {
+      const soon = game.time >= zone.opensAt - zone.warning
+      const alpha = soon ? .45 + .25 * Math.sin(game.time * 5) : .3
+      g.lineStyle(3, 0xfff1c2, alpha)
+      for (let i = 0; i < 48; i += 2) g.beginPath().arc(x, y, radius, i * Math.PI / 24, (i + 1) * Math.PI / 24).strokePath()
+      return
+    }
+    const color = state.contested ? 0xffe27a : state.holder === undefined ? 0xfff1c2 :
+      state.holder === game.side ? 0x86dd63 : 0xef5247
+    const pulse = state.contested ? .5 + .5 * Math.sin(game.time * 8) : 1
+    g.fillStyle(color, .08 + .05 * pulse).fillCircle(x, y, radius)
+    g.lineStyle(4, color, .55 + .3 * pulse).strokeCircle(x, y, radius)
+    if (state.holder !== undefined) {
+      const share = state.control[state.holder]
+      g.lineStyle(7, color, .9).beginPath()
+        .arc(x, y, radius + 9, -Math.PI / 2, -Math.PI / 2 + share * Math.PI * 2).strokePath()
+    }
+  }
+
   draw(selected: Set<number>, hover: Point, placing: Buildable | undefined, debug: boolean, drag?: Point) {
     this.count = 0
     this.ground.clear()
     const g = this.overlay.clear()
     const game = this.match
     this.terrain.update(game)
+    this.zone()
     const obstacles = game.obstacles
     const mirrorMatch = game.online && game.players[0].faction === game.players[1].faction
     const objects = [...obstacles,...game.units]
@@ -192,7 +223,8 @@ export class Renderer {
       const { key: sheet, index } = mapArt(game,obj,look)
       const ruined = building && damaged(obj)
       const artRadius = unit ? visualRadius(game.players[obj.side].faction,r) : r
-      const size = artRadius * (unit ? 3.35 : building ? buildingScale : 2.42)
+      const tower = building && obj.type === 'tower'
+      const size = artRadius * (unit ? 3.35 : tower ? towerScale : building ? buildingScale : 2.42)
       if (!pair || pair.sprite.texture.key !== sheet) {
         pair?.sprite.destroy()
         pair?.shadow.destroy()
@@ -203,21 +235,23 @@ export class Renderer {
         sprite.setDisplaySize(width,width)
         const era = building ? game.players[obj.side].era : undefined
         const advancedAt = pair && pair.era !== era ? game.time : undefined
-        pair = { sprite, shadow: shadowOf(this.scene,sprite,unit), era, advancedAt }
+        pair = { sprite, shadow: shadowOf(this.scene,sprite,unit || tower), era, advancedAt }
         this.objects.set(id,pair)
       }
       pair.look = look
       const { sprite, shadow } = pair
-      if (unit && Number(sprite.frame.name) !== index) {
+      if ((unit || tower || obj.kind === 'mine') && Number(sprite.frame.name) !== index) {
         sprite.setFrame(index)
-        shadow.setTexture(shadowKey(this.scene,sprite,true))
+        shadow.setTexture(shadowKey(this.scene,sprite,unit || tower))
+        // A torre continua na mesma folha ao avançar de era: só troca o quadro.
+        if (tower) pair.advancedAt = game.time
       }
       const strike = unit && obj.role === 'melee' && obj.strikeFacing
       const swing = strike ? 5 * Math.max(0,1 - (obj.stats.interval - obj.cooldown)/.2) : 0
       const dx = strike === 'left' ? -swing : strike === 'right' ? swing : 0
       const dy = strike === 'up' ? -swing : strike === 'down' ? swing : 0
       const lift = building && sheet === 'danos' ? damageLift[obj.type] : 0
-      sprite.setPosition(x + dx,y + dy - size * (unit ? .36 : elevation+lift))
+      sprite.setPosition(x + dx,y + dy - size * (unit ? .36 : tower ? towerBase : elevation+lift))
         .setDepth(y + 100)
         .setAlpha(building ? .45 + .55 * obj.progress : obj.kind === 'mine' && !obj.gold ? .45 : 1)
       const shadowAlpha = unit ? .74 : .41
@@ -239,9 +273,20 @@ export class Renderer {
         this.ground.fillStyle(0x211b10,.1).fillEllipse(x,y+artRadius*.23,w,w*.49)
       }
       if (sel) this.ground.lineStyle(2,0xe3ffad).strokeEllipse(x,y+r*.22,r*2.77,r*1.85)
-      if ('hp' in obj && (sel || building || obj.hp < obj.maxHp || mirrorMatch)) {
+      // Ponto de encontro do prédio selecionado: trilha pontilhada e bandeira.
+      if (sel && building && obj.side === game.side && obj.rally) {
+        const p = obj.rally, steps = Math.max(1, Math.floor(distance(obj,p)/14))
+        g.fillStyle(0xfff1c2,.75)
+        for (let i=1;i<steps;i++) g.fillCircle(x+(p.x-x)*i/steps, y+(p.y-y)*i/steps, 1.8)
+        g.lineStyle(2,0x3a2a17).lineBetween(p.x,p.y,p.x,p.y-26)
+          .fillStyle(Phaser.Display.Color.HexStringToColor(game.faction(obj.side).color).color).fillTriangle(p.x,p.y-26,p.x+16,p.y-21,p.x,p.y-15)
+          .fillStyle(0x211b10,.35).fillEllipse(p.x,p.y,12,5)
+      }
+      // Barra de vida só para quem está selecionado, ferido ou em obra.
+      // Em duelos da mesma facção, a cor da barra continua identificando os lados.
+      if ('hp' in obj && (sel || obj.hp < obj.maxHp - .01 || (building && obj.progress < 1) || (unit && mirrorMatch))) {
         const w = unit ? 28 : r * 1.29, h = unit ? 3 : 4
-        const top = y - size * (unit ? .93 : .68) - 3
+        const top = y - size * (unit ? .93 : tower ? .8 : .68) - 3
         g.fillStyle(0x131716,.86).fillRoundedRect(x-w/2-1.5,top-1.5,w+3,h+3,2)
           .fillStyle(obj.side !== game.side ? 0xef5247 : 0x86dd63).fillRect(x-w/2,top,w*obj.hp/obj.maxHp,h)
         if (building && obj.progress < 1) this.label(obj,Math.floor(obj.progress*100)+'%','#ffe8a1',10)
@@ -277,12 +322,18 @@ export class Renderer {
       const orc = e.side !== undefined && game.players[e.side].faction === 'orcs'
       if (e.type === 'gold') this.label(e,e.text!,'#ffdc49',-30-p*40,17)
       else if (e.type === 'shot' && e.end) {
+        // Voo em arco: sobe proporcional à distância e a ponta segue a curva.
         const y = e.y - (orc ? 20 : 23)
         const dx = e.end.x-e.x, dy = e.end.y-12-y
-        const start = Math.min(.4,14 / Math.hypot(dx,dy))
-        const tip = start + (1-start)*Math.min(1,p+.1)
-        const tail = start + (1-start)*p
-        g.lineStyle(2,0xffe698).lineBetween(e.x+dx*tail,y+dy*tail,e.x+dx*tip,y+dy*tip)
+        const distance = Math.hypot(dx,dy)
+        const start = Math.min(.4,14 / distance)
+        const t = start + (1-start)*Math.min(1,p*1.08)
+        const lift = Math.min(46, distance*.16)
+        const x = e.x+dx*t, arc = y+dy*t - 4*lift*t*(1-t)
+        const angle = Math.atan2(dy - 4*lift*(1-2*t), dx)
+        // Sombra no chão, sem a altura do arco: mostra que a flecha está no ar.
+        this.ground.fillStyle(0x10140c,.28).fillEllipse(x-Math.cos(Math.atan2(dy,dx))*12, y+dy*t+18, 20, 4)
+        this.aftermath.arrow(x, arc, angle, 30)
       } else if (e.type === 'hit' && e.end) {
         const dx = e.end.x-e.x, dy = e.end.y-e.y
         const reach = Math.min(.65,24/Math.hypot(dx,dy))
@@ -294,12 +345,13 @@ export class Renderer {
     if (placing) {
       const color = game.validSite(hover,placing) ? 0x71ff88 : 0xff514d
       const radius = buildings[placing].radius
-      const size = radius*buildingScale
+      const size = radius*(placing === 'tower' ? towerScale : buildingScale)
       const { era, faction } = game.players[game.side]
       const art = buildingArt(era,faction,placing)
       this.preview.setCrop().setTexture(art.key,art.index).setDisplaySize(size,size)
       if (art.key === 'vilas' && placing === 'military') this.preview.setCrop(0,0,512,490)
-      this.preview.setPosition(hover.x,hover.y-this.preview.displayHeight*elevation)
+      this.preview.setPosition(hover.x,hover.y-this.preview.displayHeight*(placing === 'tower' ? towerBase : elevation))
+      if (placing === 'tower') g.lineStyle(1.5,0xfff1c2,.5).strokeCircle(hover.x,hover.y,buildings.tower.range)
       g.fillStyle(color,.25).fillCircle(hover.x,hover.y,radius)
         .lineStyle(3,color).strokeCircle(hover.x,hover.y,radius)
     }

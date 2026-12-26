@@ -1,5 +1,5 @@
 import Phaser from 'phaser'
-import { rules, world } from '../config/rules'
+import { buildings, rules, world } from '../config/rules'
 import { matchArt, unitSheets } from './unitArt'
 import type { Battle } from '../shared/battle'
 import { clamp, copy, distance } from '../game/movement'
@@ -20,20 +20,28 @@ class Battlefield extends Phaser.Scene {
   private lastTreeClick?: number
   private networkDebug = false
   private ended = false
+  // Instante em que a partida acabou. O resultado aparece alguns segundos depois.
+  private endingAt?: number
   private abort = new AbortController()
+  // Grupos de controle: Shift + número salva, número seleciona, dois toques centralizam.
+  private groups = new Map<string, number[]>()
+  private lastGroup?: { key: string, at: number }
 
-  constructor(private match: Battle, private pauseGame: () => void, private finish: (victory: boolean) => void) {
+  constructor(private match: Battle, private pauseGame: () => void, private finish: (victory: boolean) => void, private loading?: Loading) {
     super('battle')
     this.art = matchArt(match.players.map(p=>p.faction))
   }
 
   preload() {
+    if (this.loading) this.load.on('progress', this.loading.progress)
     this.load.image('prado','/art/prado.png')
     this.load.image('terra','/art/terra.png')
     this.load.image('castle-source','/art/castelos.png')
     loadStructures(this)
     this.load.spritesheet('casas','/art/casas.png',{ frameWidth: 724, frameHeight: 724 })
     this.load.spritesheet('vilas','/art/vilas.png', { frameWidth: 512, frameHeight: 512 })
+    this.load.image('flecha','/art/flecha.png')
+    this.load.spritesheet('ouro','/art/ouro.png', { frameWidth: 418, frameHeight: 418 })
     this.load.spritesheet('arvoredo','/art/arvoredo.png', { frameWidth: 418, frameHeight: 418 })
     for (const faction of this.art) {
       const name = unitSheets[faction]
@@ -49,7 +57,7 @@ class Battlefield extends Phaser.Scene {
   private get cam() { return this.cameras.main }
   private get minZoom() { return Math.max(this.cam.width/world.width, this.cam.height/world.height) }
   private get cursor() { return this.cam.getWorldPoint(this.pointer.x,this.pointer.y) }
-  private get paused() { return el<HTMLDialogElement>('dialog').open || this.ended }
+  private get paused() { return el<HTMLDialogElement>('dialog').open || this.ended || this.endingAt !== undefined }
 
   create() {
     prepareActors(this,this.art)
@@ -64,6 +72,30 @@ class Battlefield extends Phaser.Scene {
     this.center()
     this.scale.on('resize', () => this.cam.setZoom(Math.max(this.minZoom,this.cam.zoom)))
     this.bindControls()
+    // Espera o primeiro quadro ser desenhado antes de remover a tela de carregamento.
+    const loading = this.loading
+    if (loading) this.game.events.once(Phaser.Core.Events.POST_RENDER, () => loading.done())
+  }
+
+  private group(key: string, save: boolean, at: number) {
+    const hud = this.hud
+    if (save) {
+      const own = hud.selection.filter(o => 'side' in o && o.side === this.match.side).map(o => o.id)
+      if (!own.length) return hud.toast('Selecione suas unidades para salvar o grupo ' + key + '.')
+      this.groups.set(key, own)
+      return hud.toast('Grupo ' + key + ' salvo.')
+    }
+    const alive = (this.groups.get(key) ?? []).filter(id => this.match.objects.some(o => o.id === id))
+    if (!alive.length) return
+    this.groups.set(key, alive)
+    hud.mode = 'normal'
+    hud.selected = new Set(alive)
+    const twice = this.lastGroup?.key === key && at - this.lastGroup.at < 400
+    this.lastGroup = { key, at }
+    if (twice) {
+      const members = this.match.objects.filter(o => alive.includes(o.id))
+      this.cam.centerOn(members.reduce((s,o) => s+o.x, 0)/members.length, members.reduce((s,o) => s+o.y, 0)/members.length)
+    }
   }
 
   private center() {
@@ -82,7 +114,8 @@ class Battlefield extends Phaser.Scene {
     const objects = this.match.objects.filter(o => o.kind !== 'rock')
     return objects.reverse().find(o => {
       const unit = o.kind === 'unit'
-      return distance(p, { x: o.x, y: o.y - o.radius * (unit ? .6 : .35) }) < o.radius * (unit ? 1.52 : 1.12)
+      const tower = o.kind === 'building' && o.type === 'tower'
+      return distance(p, { x: o.x, y: o.y - o.radius * (unit ? .6 : tower ? 1.6 : .35) }) < o.radius * (unit ? 1.52 : tower ? 2 : 1.12)
     })
   }
 
@@ -128,7 +161,15 @@ class Battlefield extends Phaser.Scene {
       const goal = this.cursor
       if (e.button === 2) {
         if (hud.mode !== 'normal') { hud.mode = 'normal'; return }
-        const message = this.match.command(hud.units,goal,this.pick(goal))
+        const picked = this.pick(goal)
+        const site = hud.selection[0]
+        // Prédio de treino selecionado sem unidades: o clique define o ponto de encontro.
+        if (!hud.units.length && site?.kind === 'building' && site.side === this.match.side && buildings[site.type].trains) {
+          const spot = picked?.kind === 'mine' ? copy(picked) : goal
+          this.match.setRally(site, spot)
+          return
+        }
+        const message = this.match.command(hud.units,goal,picked)
         if (message) hud.toast(message)
       } else if (e.button === 0) {
         if (hud.placing && hud.builder) {
@@ -171,6 +212,10 @@ class Battlefield extends Phaser.Scene {
         this.networkDebug = !this.networkDebug
       }
       if (e.code === 'Space') { e.preventDefault(); this.center() }
+      if (/^Digit[1-9]$/.test(e.code) && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault()
+        this.group(e.code.slice(5), e.shiftKey, e.timeStamp)
+      }
       if (e.code === 'Escape') {
         e.preventDefault()
         if (hud.mode !== 'normal') hud.mode = 'normal'
@@ -187,12 +232,12 @@ class Battlefield extends Phaser.Scene {
 
   dispose() { this.abort.abort() }
 
-  update(_time: number, delta: number) {
+  update(time: number, delta: number) {
     if (this.paused) {
       this.keys.clear()
       this.start = undefined
       this.lastTreeClick = undefined
-      if (this.ended || !this.match.online) return
+      if (this.ended || (!this.match.online && this.endingAt === undefined)) return
     }
     const dt = Math.min(delta/1000, .15)
     const pressed = (a: string,b: string) => Number(this.keys.has(a) || this.keys.has(b))
@@ -208,14 +253,25 @@ class Battlefield extends Phaser.Scene {
       el('debug').textContent = 'FPS ' + Math.round(this.game.loop.actualFps) + ' · ' + this.match.units.length + ' unidades\n' + this.match.debugInfo()
     }
     if (this.match.winner !== undefined) {
-      this.ended = true
-      this.finish(this.match.winner === this.match.side)
+      // Deixa o desabamento e o som do prédio destruído acontecerem antes do resultado.
+      // Se o adversário saiu, não há queda para assistir.
+      const left = 'disconnected' in this.match && this.match.disconnected
+      this.endingAt ??= time
+      if (left || time - this.endingAt >= rules.resultDelay * 1000) {
+        this.ended = true
+        this.finish(this.match.winner === this.match.side)
+      }
     }
   }
 }
 
-export function launch(match: Battle, pause: () => void, finish: (victory: boolean) => void) {
-  const scene = new Battlefield(match,pause,finish)
+export interface Loading {
+  progress(value: number): void
+  done(): void
+}
+
+export function launch(match: Battle, pause: () => void, finish: (victory: boolean) => void, loading?: Loading) {
+  const scene = new Battlefield(match,pause,finish,loading)
   const game = new Phaser.Game({
     type: Phaser.CANVAS, parent: 'field', scene,
     scale: { mode: Phaser.Scale.RESIZE, width: '100%', height: '100%' },

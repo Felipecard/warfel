@@ -2,11 +2,14 @@ import type * as Phaser from 'phaser'
 import type { Era } from '../config/eras'
 import { factionIds, type Faction, type Structure } from '../config/factions'
 
-const rows: Record<Structure,number> = { main: 0, house: 1, military: 2, archery: 3 }
-const finalSheets: Record<Structure,string> = { main: 'castelos', house: 'casas', military: 'vilas', archery: 'vilas' }
+type Classic = Exclude<Structure,'tower'>
+const rows: Record<Classic,number> = { main: 0, house: 1, military: 2, archery: 3 }
+const finalSheets: Record<Classic,string> = { main: 'castelos', house: 'casas', military: 'vilas', archery: 'vilas' }
 
 export function buildingArt(era: Era, faction: Faction, type: Structure, damaged = false) {
   const column = factionIds.indexOf(faction)
+  // Torres: uma fileira por era. A arte destruída ainda não existe; usa a inteira.
+  if (type === 'tower') return { key: 'torres', index: (era - 1) * 3 + column }
   if (era === 3 && !damaged) {
     return { key: finalSheets[type], index: column + (type === 'archery' ? 3 : 0) }
   }
@@ -19,6 +22,7 @@ export function loadStructures(scene: Phaser.Scene) {
     scene.load.spritesheet(key,'/art/'+key+'.png',{ frameWidth: 384, frameHeight: 384 })
   }
   scene.load.image('danos-source','/art/danos.png')
+  scene.load.spritesheet('torres','/art/torres.png',{ frameWidth: 384, frameHeight: 384 })
 }
 
 // Só a folha de danos da Era III tem fileiras de alturas irregulares.

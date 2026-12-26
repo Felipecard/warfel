@@ -23,7 +23,9 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('BUILD'), workerId: id, buildingType: z.enum(buildable), x, y }),
   z.strictObject({ type: z.literal('RESUME_BUILD'), workerId: id, buildingId: id }),
   z.strictObject({ type: z.literal('TRAIN_UNIT'), buildingId: id, unitType: z.enum(['worker','melee','ranged']) }),
-  z.strictObject({ type: z.literal('ADVANCE_ERA'), buildingId: id })
+  z.strictObject({ type: z.literal('ADVANCE_ERA'), buildingId: id }),
+  z.strictObject({ type: z.literal('CANCEL_UNIT'), buildingId: id, index: z.int().min(0).max(rules.queueLimit - 1) }),
+  z.strictObject({ type: z.literal('SET_RALLY'), buildingId: id, x, y })
 ])
 export type Command = z.infer<typeof commandSchema>
 export type PlayCommand = Exclude<Command,{ type:'SELECT_FACTION' | 'READY' }>

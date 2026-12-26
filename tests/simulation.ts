@@ -79,7 +79,8 @@ for (const enemy of factionIds) {
   check(game.population(1).limit >= 17, 'A IA constrói várias casas para formar seu exército')
   check(game.buildings.some(b => b.side === 1 && b.type === 'archery' && b.progress === 1),'IA constrói campo de tiro')
 }
-const end = new Match('elves', 'orcs')
+// Sem IA: o teste cobre a regra de vitória, não a defesa da base.
+const end = new Match('elves', 'orcs', false)
 const base = end.home(1)!
 const soldier = end.addUnit(0,'melee',{ x: base.x, y: base.y + buildings.main.radius + 18 })
 end.command([soldier],base,base)
@@ -91,7 +92,8 @@ last.command([last.units[0]], last.mines[0], last.mines[0])
 advance(last, 15)
 check(last.players[0].gold === economy.gold + 3 && last.units[0].order.type === 'idle', 'Mina finita')
 
-const rush = new Match('orcs', 'elves')
+// IA no Fácil: o teste cobre a produção até a vitória; nos outros níveis a IA defende a base.
+const rush = new Match('orcs', 'elves', true, 'easy')
 const miners = rush.units.filter(u => u.side === 0)
 rush.command(miners, rush.mines[0], rush.mines[0])
 const town = rush.home(0)!

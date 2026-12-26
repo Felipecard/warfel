@@ -13,13 +13,18 @@ const strikeSteps = 5
 function strikeFrame(u: Unit, untilReach?: number) {
   if (u.role === 'worker') {
     const phase = miningPhase(u)
-    if (phase === undefined) return
+    // Sem minerar ou construir, o golpe de ataque segue o mesmo ritmo dos soldados.
+    if (phase === undefined) return attackFrame(u,untilReach)
     if (phase < .14) return 0
     if (phase < .36) return 1
     if (phase < miningContact) return 2
     if (phase < .74) return 3
     return 4
   }
+  return attackFrame(u,untilReach)
+}
+
+function attackFrame(u: Unit, untilReach?: number) {
   const archer = u.role === 'ranged'
   if (u.strikeFacing && !u.moving) {
     const elapsed = u.stats.interval-u.cooldown

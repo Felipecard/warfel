@@ -3,11 +3,23 @@ import { BuildingState, MineState, RockState, UnitState, type GameState } from '
 
 // Reutilizar as instâncias mantém a identidade no Schema e envia só as diferenças.
 export function sync(state: GameState, game: Match) {
+  state.zone0 = game.zone.control[0]
+  state.zone1 = game.zone.control[1]
+  state.zoneHolder = game.zone.holder ?? -1
+  state.zoneContested = game.zone.contested
   for (const p of state.players.values()) {
     const player = game.players[p.side as 0|1]
     p.gold = player.gold
     p.era = player.era
     p.advancingUntil = player.advancingUntil ?? 0
+    const s = player.stats
+    p.trainedWorkers = s.trained.worker
+    p.trainedMelee = s.trained.melee
+    p.trainedRanged = s.trained.ranged
+    p.mined = s.mined
+    p.lost = s.lost
+    p.built = s.built
+    p.razed = s.razed
   }
   for (const r of game.rocks) {
     const key = String(r.id)
@@ -34,6 +46,8 @@ export function sync(state: GameState, game: Match) {
     site.progress = b.progress
     site.damagedAt = b.damagedAt ?? -1
     site.elapsed = b.queue[0]?.elapsed ?? 0
+    site.rallyX = b.rally?.x ?? -1
+    site.rallyY = b.rally?.y ?? -1
     while (site.queue.length > b.queue.length) site.queue.pop()
     while (site.queue.length < b.queue.length) site.queue.push(b.queue[site.queue.length].role)
   }
@@ -63,7 +77,8 @@ export function sync(state: GameState, game: Match) {
     unit.goalX = order.type === 'move' ? order.goal.x : 0
     unit.goalY = order.type === 'move' ? order.goal.y : 0
     unit.gatherPhase = order.type === 'gather' ? order.phase : ''
-    unit.gatherTime = order.type === 'gather' ? order.time : 0
+    // Construção e conserto reaproveitam o relógio do golpe para a animação.
+    unit.gatherTime = order.type === 'gather' || order.type === 'build' ? order.time : 0
   }
   const live = new Set(game.units.map(u=>String(u.id)))
   for (const key of state.units.keys()) if (!live.has(key)) state.units.delete(key)

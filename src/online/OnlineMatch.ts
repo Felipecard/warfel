@@ -2,7 +2,8 @@ import type { Room } from '@colyseus/sdk'
 import { troopStats } from '../config/eras'
 import type { Faction, Role, Buildable, Structure } from '../config/factions'
 import type { Building, Facing, ObjectOnMap, Order, Player, Point, Side, Unit } from '../game/types'
-import { Battle, type Visual } from '../shared/battle'
+import { Battle, type Reason, type Visual } from '../shared/battle'
+import { needsWork } from '../game/economy'
 import { patchMs, tickRate, type Command, type Feedback } from '../shared/protocol'
 import type { GameState, UnitState } from '../shared/state'
 
@@ -15,7 +16,9 @@ function players(state: GameState): [Player,Player] {
   const seats = [...state.players.values()]
   function player(side: Side): Player {
     const p = seats.find(seat=>seat.side===side)!
-    return {faction:p.faction as Faction, era:p.era as Player['era'],gold:p.gold,advancingUntil:p.advancingUntil || undefined}
+    return {faction:p.faction as Faction, era:p.era as Player['era'],gold:p.gold,advancingUntil:p.advancingUntil || undefined,
+      stats:{trained:{worker:p.trainedWorkers,melee:p.trainedMelee,ranged:p.trainedRanged},
+        mined:p.mined,lost:p.lost,built:p.built,razed:p.razed}}
   }
   return [player(0),player(1)]
 }
@@ -26,7 +29,7 @@ function order(u: UnitState): Order {
     case 'attack': case 'raid': return {type:u.order,target:u.target}
     case 'gather': return {type:'gather',mine:u.target,time:u.gatherTime,
       phase:u.gatherPhase as Extract<Order,{type:'gather'}>['phase']}
-    case 'build': return {type:'build',site:u.target}
+    case 'build': return {type:'build',site:u.target,time:u.gatherTime}
     default: return {type:'idle'}
   }
 }
@@ -49,14 +52,20 @@ export class OnlineMatch extends Battle {
     // Abas em segundo plano continuam recebendo patches mesmo sem desenhar.
     this.ageEffects(this.time)
     this.disconnected = state.reason === 'disconnect'
-    if (state.phase === 'ended') this.winner = state.winner as Side
+    if (state.phase === 'ended') {
+      this.winner = state.winner as Side
+      this.reason = (state.reason || undefined) as Reason | undefined
+    }
+    this.zone = { control: [state.zone0, state.zone1], contested: state.zoneContested,
+      holder: state.zoneHolder < 0 ? undefined : state.zoneHolder as Side }
     this.rocks = Array.from(state.rocks.values(),({id,x,y,radius})=>({kind:'rock',id,x,y,radius}))
     this.mines = Array.from(state.mines.values(),({id,x,y,radius,gold})=>({kind:'mine',id,x,y,radius,gold}))
     this.buildings = Array.from(state.buildings.values(),b=>({
       kind:'building', id:b.id, type:b.type as Structure, side:b.side as Side,
       x:b.x,y:b.y,radius:b.radius,hp:b.hp,maxHp:b.maxHp,progress:b.progress,
       damagedAt:b.damagedAt < 0 ? undefined : b.damagedAt,
-      queue:Array.from(b.queue,(role,i)=>({role:role as Role,elapsed:i ? 0 : b.elapsed}))
+      queue:Array.from(b.queue,(role,i)=>({role:role as Role,elapsed:i ? 0 : b.elapsed})),
+      rally:b.rallyX < 0 ? undefined : {x:b.rallyX,y:b.rallyY}
     }))
     const previous = new Map(this.units.map(u=>[u.id,u]))
     this.elapsed = 0
@@ -109,12 +118,10 @@ export class OnlineMatch extends Battle {
     if (!group.length || this.winner !== undefined) return
     const workerIds = group.filter(u=>u.role === 'worker').map(u=>u.id)
     if (obj && 'side' in obj && obj.side !== this.side) {
-      const unitIds = group.filter(u=>u.role !== 'worker').map(u=>u.id)
-      if (!unitIds.length) return 'Operários não atacam.'
-      send(this.room,{type:'ATTACK',unitIds,targetEntityId:obj.id})
+      send(this.room,{type:'ATTACK',unitIds:group.map(u=>u.id),targetEntityId:obj.id})
     } else if (obj?.kind === 'mine' && workerIds.length) {
       send(this.room,{type:'GATHER',workerIds,mineId:obj.id})
-    } else if (obj?.kind === 'building' && obj.progress < 1 && workerIds.length) {
+    } else if (obj?.kind === 'building' && needsWork(obj) && workerIds.length) {
       send(this.room,{type:'RESUME_BUILD',workerId:workerIds[0],buildingId:obj.id})
     } else {
       send(this.room,{type:'MOVE',unitIds:group.map(u=>u.id),targetX:p.x,targetY:p.y})
@@ -129,6 +136,16 @@ export class OnlineMatch extends Battle {
 
   enqueue(b: Building, unitType: Role) {
     send(this.room,{type:'TRAIN_UNIT',buildingId:b.id,unitType})
+    return true
+  }
+
+  dequeue(b: Building, index: number) {
+    send(this.room,{type:'CANCEL_UNIT',buildingId:b.id,index})
+    return true
+  }
+
+  setRally(b: Building, p: Point) {
+    send(this.room,{type:'SET_RALLY',buildingId:b.id,x:p.x,y:p.y})
     return true
   }
 

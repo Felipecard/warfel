@@ -1,6 +1,6 @@
 export type Role = 'worker' | 'melee' | 'ranged'
 export const trainingSites = ['military','archery'] as const
-export const buildable = ['house', ...trainingSites] as const
+export const buildable = ['house', ...trainingSites, 'tower'] as const
 export type Buildable = typeof buildable[number]
 export type Structure = 'main' | Buildable
 export interface UnitStats {
@@ -23,8 +23,9 @@ export interface FactionConfig {
   units: Record<Role, UnitStats>
 }
 
+// O operário só luta sob ordem direta e causa bem menos dano que um soldado.
 const worker = (name: string): UnitStats => ({
-  name, cost: 50, time: 8, hp: 50, damage: 0, speed: 98, range: 0, interval: 0, radius: 12
+  name, cost: 50, time: 8, hp: 50, damage: 4, speed: 98, range: 10, interval: 1.4, radius: 12
 })
 const melee = (name: string, cost: number, time: number, hp: number, damage: number, speed = 91): UnitStats => ({
   name, cost, time, hp, damage, speed, range: 14, interval: 1, radius: 15
@@ -36,7 +37,7 @@ const ranged = (name: string, cost: number, time: number, hp: number, damage: nu
 export const factions = {
   humans: {
     name: 'Humanos', motto: 'Equilíbrio', color: '#519dff', dark: '#16488a',
-    buildings: { main: 'Castelo', house: 'Casa', military: 'Quartel', archery: 'Campo de Tiro' },
+    buildings: { main: 'Castelo', house: 'Casa', military: 'Quartel', archery: 'Campo de Tiro', tower: 'Torre de Vigia' },
     units: {
       worker: worker('Camponês'),
       melee: melee('Espadachim', 100, 12, 120, 15),
@@ -45,7 +46,7 @@ export const factions = {
   },
   orcs: {
     name: 'Orcs', motto: 'Quantidade', color: '#ff6450', dark: '#982d24',
-    buildings: { main: 'Castelo da Horda', house: 'Casa Orc', military: 'Quartel da Horda', archery: 'Tenda dos Arqueiros' },
+    buildings: { main: 'Castelo da Horda', house: 'Casa Orc', military: 'Quartel da Horda', archery: 'Tenda dos Arqueiros', tower: 'Torre da Horda' },
     units: {
       worker: worker('Peão Orc'),
       melee: melee('Guerreiro Orc', 75, 8, 90, 12, 107),
@@ -54,7 +55,7 @@ export const factions = {
   },
   elves: {
     name: 'Elfos', motto: 'Qualidade', color: '#6fdc90', dark: '#176044',
-    buildings: { main: 'Castelo Ancestral', house: 'Casa Élfica', military: 'Quartel dos Guardiões', archery: 'Campo dos Arqueiros' },
+    buildings: { main: 'Castelo Ancestral', house: 'Casa Élfica', military: 'Quartel dos Guardiões', archery: 'Campo dos Arqueiros', tower: 'Torre Élfica' },
     units: {
       worker: worker('Servo Élfico'),
       melee: melee('Guardião Élfico', 150, 17, 170, 21),

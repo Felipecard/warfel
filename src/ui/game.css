@@ -20,7 +20,32 @@
 #timer { border-left: 1px solid #907550; padding-left: 14px; color: #faefd7; font-variant-numeric: tabular-nums }
 #top button { pointer-events: auto; background: #0a121af0; border-color: #b49967 }
 #toast, #debug { position: absolute; pointer-events: none }
-#toast { top: 13%; left: 50%; transform: translateX(-50%) }
+#toast { top: max(13%, 128px); left: 50%; transform: translateX(-50%) }
+/* Zona da vitória: contagem discreta antes de despertar, duas barras depois. */
+#zone {
+  position: absolute; top: 76px; left: 50%; transform: translateX(-50%); pointer-events: none;
+  display: flex; align-items: center; gap: 10px; padding: 5px 14px; border-radius: 4px;
+  background: #0a121ad9; border: 1px solid #907550; color: #e8dcc0; font-size: 14px;
+  box-shadow: 0 3px 8px #0005; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+#zone svg { width: 16px; height: 16px; vertical-align: -3px }
+#zone .zone-bars, #zone.open .zone-wait { display: none }
+#zone.open .zone-bars { display: flex; align-items: center; gap: 8px }
+#zone.soon { color: #ffd2c4; border-color: #e0553f; animation: alarm 1.2s ease-in-out infinite }
+#zone.open { border-color: #d0aa64; font-size: 15px }
+#zone .bar { width: 120px; height: 10px; background: #1d2622; border: 1px solid #5d5240; border-radius: 3px; overflow: hidden; display: flex }
+#zone .bar i { display: block; height: 100%; transition: width .3s linear }
+#zone .bar.mine { justify-content: flex-end }
+#zone .bar.mine i { background: linear-gradient(90deg,#4f9a3a,#86dd63) }
+#zone .bar.foe i { background: linear-gradient(90deg,#ef5247,#a8322a) }
+#zone b { min-width: 2.6em; text-align: center; color: #fff0c4 }
+#zone em { font: 700 .95em var(--serif); font-style: normal; min-width: 5.4em; text-align: center; color: #e8dcc0 }
+#zone[data-holder="mine"] em { color: #a6f084 }
+#zone[data-holder="foe"] em { color: #ff8a7a }
+#zone[data-holder="contested"] em { color: #ffe27a }
+@media (max-width: 760px) { #zone .bar { width: 70px } }
+#toast.alert { color: #ffd2c4; border-color: #e0553f; background: #3a1210f0; box-shadow: 0 0 18px #e0553f66; animation: alarm .8s ease-in-out 2 }
+@keyframes alarm { 50% { box-shadow: 0 0 30px #ff6a4ccc } }
 #debug { top: 80px; left: 16px; font-size: 14px }
 #hud {
   height: clamp(124px,15vh,166px); display: flex; gap: 24px; align-items: center;
@@ -37,7 +62,17 @@
 }
 .details { margin-right: auto }
 .queue { min-width: 140px; max-width: 22%; display: grid; gap: 4px; color: var(--gold) }
-.queue span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #f4ead7 }
+.slots { display: flex; gap: 5px }
+.slot {
+  position: relative; width: 2.7em; height: 2.7em; flex: none; display: block;
+  background: #0d1922; border: 1px solid #a4895680; border-radius: 3px;
+}
+#panel button.slot { min-width: 0; padding: 0; border-color: #c6a264; background: #0d1922; overflow: hidden }
+#panel button.slot:hover { border-color: #ff8a6b; background: #3a1d17 }
+#panel button.slot:hover::after { content: "✕"; position: absolute; inset: 0; display: grid; place-items: center; color: #ffb3a1; font-size: 1.2em; background: #0008 }
+.slot canvas { width: 100%; height: 100%; display: block }
+.slot progress { position: absolute; left: 2px; right: 2px; bottom: 2px; width: auto; height: 5px }
+.rally-hint { color: #c9b894 }
 progress { accent-color: #e0ae60; width: 100%; height: 10px }
 #panel button {
   flex-direction: column; min-width: 8.5em; padding: .85em; font-weight: 600; gap: 4px;
@@ -87,7 +122,7 @@ progress { accent-color: #e0ae60; width: 100%; height: 10px }
 }
 @media (max-width: 1030px) {
   #panel .era-card canvas { display: none }
-  #panel:has(.era-card) .queue { min-width: 105px; max-width: 8em }
+  #panel:has(.era-card) .queue { min-width: 105px; max-width: none }
 }
 @media (max-width: 925px) {
   #panel:has(.era-card) .details { display: none }
@@ -97,4 +132,46 @@ progress { accent-color: #e0ae60; width: 100%; height: 10px }
 }
 @media (max-width: 1120px) {
   #top .vs { left: auto; right: 58px; transform: none; font-size: 16px }
+}
+
+/* Cartas de produção: retrato ou prédio à esquerda, texto à direita. */
+#panel button.make-card {
+  flex-direction: row; align-items: center; gap: .7em; min-width: 0;
+  padding: .4em .9em .4em .45em; text-align: left; line-height: 1.15;
+  background: linear-gradient(115deg, color-mix(in srgb, var(--tone) 22%, #2b2620) 0%, #262321 55%, #1c1b1a 100%);
+  box-shadow: inset 0 1px 0 #ffe6b026, 0 3px 10px #0007;
+  transition: transform .12s, box-shadow .12s, border-color .12s;
+}
+#panel button.make-card:hover {
+  transform: translateY(-2px); border-color: #ffe09a;
+  box-shadow: inset 0 1px 0 #ffe6b040, 0 6px 16px #000a, 0 0 14px color-mix(in srgb, var(--tone) 45%, transparent);
+}
+#panel button.make-card:active { transform: translateY(1px) }
+.make-card .card-art { position: relative; flex: none; width: 3.5em; height: 3.5em; display: grid; place-items: center }
+/* Medalhão do rosto com anel na cor da facção. */
+.make-card canvas.face {
+  width: 100%; height: 100%; border-radius: 50%; background: #0d1922;
+  border: 2px solid #e8c37c; box-shadow: 0 0 0 2px var(--tone), 0 3px 8px #000c;
+  transition: transform .15s;
+}
+.make-card:hover canvas.face { transform: scale(1.07) }
+/* Prédio solto sobre uma sombra, com selo do que ele produz. */
+.make-card canvas.site { width: 122%; height: 122%; margin: -.3em 0 0 .25em; filter: drop-shadow(0 3px 3px #000a); transition: transform .15s }
+.make-card:hover canvas.site { transform: scale(1.06) translateY(-2px) }
+.make-card .badge {
+  position: absolute; right: -.35em; bottom: -.2em; width: 1.55em; height: 1.55em;
+  border-radius: 50%; border: 1.5px solid #e8c37c; background: #0d1922;
+  box-shadow: 0 0 0 1.5px var(--tone), 0 2px 5px #000c; display: grid; place-items: center; color: #ffe5b3;
+}
+.make-card .badge svg { width: .95em; height: .95em }
+.make-card .text { display: grid; gap: .12em }
+#panel .make-card .text em { font: italic 400 .75em "Source Sans 3", sans-serif; color: #cbb68c; letter-spacing: .03em }
+.make-card .text b { font: 700 .95em var(--serif); color: #ffe5b3; white-space: nowrap }
+#panel .make-card small { justify-content: start }
+/* Sem ouro: a carta perde a cor e o custo fica avermelhado. */
+#panel button.make-card.short { border-color: #8c7552; background: linear-gradient(115deg,#2c2a27,#1e1d1c) }
+.make-card.short canvas { filter: grayscale(.85) brightness(.7) }
+#panel .make-card.short small { color: #ff9f86 }
+@media (max-width: 1030px) {
+  .make-card .card-art { width: 2.7em; height: 2.7em }
 }

@@ -137,7 +137,8 @@ const poses = {
   },
   humans1: {
     ranged: {top:0,feet:322,hem:234,centers:[172,483,762,1068,1366],scale:.286},
-    melee: {top:350,feet:663,hem:573,centers:[172,483,762,1068,1366],scale:.286},
+    // Túnica de machadeiro: a barra fica acima da antiga bermuda.
+    melee: {top:350,feet:663,hem:556,centers:[172,483,762,1068,1366],scale:.286},
     worker: {top:685,feet:1006,hem:911,centers:[172,483,762,1068,1366],scale:.28}
   },
   humans2: {
